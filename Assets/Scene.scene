@@ -758,7 +758,7 @@
   Layers: 1
   LocalTransform: !<TransformEntity>
     Position: {x: 0.000000, y: 73.000000, z: 5.000000}
-    Rotation: {x: 0.000000, y: 0.000000, z: 0.000000}
+    Rotation: {x: 0.000000, y: 180.000000, z: 0.000000}
     Scale: {x: 1.000000, y: 1.000000, z: 1.000000}
     HasSegmentScaleCompensation: false
   Children:
@@ -1366,12 +1366,12 @@
   Enabled: true
   ScriptAsset: !<reference> aaf6538b-634c-431c-ae0a-db0c230aed83
   ScriptInputsDefault:
-    sentHoldSec: true
+    {}
   ScriptTypesDefault:
     {}
   ScriptInputs:
     "":
-      sentHoldSec: 1.200000
+      sentHoldSec: 1.800000
   ScriptTypes:
     "":
       {}

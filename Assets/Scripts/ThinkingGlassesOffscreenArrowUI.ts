@@ -30,7 +30,7 @@ const PLATE_CORNER_RADIUS_CM = 2.5
 const ICON_SIZE_CM = 3.6
 const PLATE_BORDER_SIZE_CM = 0.15
 /** Shared plate fill (pale sky), softened to ~0.25 alpha for this round light plate. */
-const PLATE_FILL = new vec4(0.62, 0.8, 1.0, 0.25)
+const PLATE_FILL = new vec4(0.07, 0.19, 0.4, 0.88)
 /** Shared accent amber — this surface is an attention cue. */
 const ACCENT_AMBER = new vec4(1.0, 0.78, 0.35, 1)
 /** setOpacity() is called per frame during a fade: ignore sub-threshold changes. */

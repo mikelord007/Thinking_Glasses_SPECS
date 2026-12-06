@@ -30,7 +30,7 @@ import {
 } from "./UIKitHelpers"
 
 // ─── Shared visual language (same values in every Thinking Glasses UI module) ───
-const PLATE_FILL = new vec4(0.62, 0.8, 1.0, 0.2)
+const PLATE_FILL = new vec4(0.07, 0.19, 0.4, 0.88)
 const PLATE_BORDER = new vec4(0.85, 0.94, 1.0, 0.75)
 const TEXT_PRIMARY = new vec4(1, 1, 1, 1)
 const TEXT_SECONDARY = new vec4(0.86, 0.93, 1.0, 1)
