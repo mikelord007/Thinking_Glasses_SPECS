@@ -390,6 +390,9 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       }
       this.pushCardStatus(req);
     } else if (this.questionCard.isOpen()) {
+      // A fast session can resume before "Sent" has been readable: let the hold
+      // finish (the timer closes the card) unless another detail wants the space.
+      if (this.sentTimer > 0 && !this.state.getOpenRoofBuildingId()) return;
       this.questionCard.hide();
       this.lastCardStatusKey = "";
       this.sentTimer = 0;
