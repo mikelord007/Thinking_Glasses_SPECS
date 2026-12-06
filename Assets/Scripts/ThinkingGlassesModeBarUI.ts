@@ -218,7 +218,10 @@ export class ThinkingGlassesModeBarUI extends BaseScriptComponent {
   /** Visual emphasis only — never touches Button.inactive or toggle state. */
   private applyActive(content: ElementContent | null, indicator: SceneObject | null, active: boolean): void {
     if (indicator && !isNull(indicator)) indicator.enabled = active
-    if (content && !isNull(content)) content.useTextColorOverride = active
+    if (content && !isNull(content)) {
+      content.useTextColorOverride = true
+      content.textColorOverride = active ? ACCENT_AMBER : TEXT_PRIMARY
+    }
   }
 
   private labelColorFor(text: string): vec4 {

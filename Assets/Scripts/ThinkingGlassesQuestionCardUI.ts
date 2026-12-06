@@ -290,6 +290,8 @@ export class ThinkingGlassesQuestionCardUI extends BaseScriptComponent {
         })
         made.button.sceneObject.name = "AnswerButton" + index
         made.content.textSize = roleSize("Button", VIEW_DISTANCE_CM) // ~30 chars = ~10 cm of 24.4
+        made.content.useTextColorOverride = true // theme grey is too dim on the deep-blue plate
+        made.content.textColorOverride = TEXT_PRIMARY
         made.button.initialize()
         this.answerButtons.push(made.button)
         this.answerLabels.push(made.content)
