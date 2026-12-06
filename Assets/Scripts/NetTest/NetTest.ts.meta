@@ -1,0 +1,47 @@
+- !<AssetImportMetadata/fe667eda-8b58-4b41-a396-602e1f01437c>
+  ImportedAssetIds:
+    TypeScriptAsset: !<reference> 5d6f9a2f-ca4d-4f92-b4d5-8baf46132272
+  ImporterName: TypeScriptAssetImporter
+  PrimaryAsset: !<reference> 5d6f9a2f-ca4d-4f92-b4d5-8baf46132272
+  PackageType: NotAPackage
+  LegacyPackagePolicy: ~
+  ExtraData:
+    {}
+  AssetDataMap:
+    TypeScriptAsset: !<own> f4dc52e8-d42e-4898-996b-8c271a1817c2
+  DependentFiles:
+    []
+  ImporterSettings: !<AssetImporterSettings>
+    {}
+  CompressionSettings: !<own> 00000000-0000-0000-0000-000000000000
+- !<TypeScriptAssetData/f4dc52e8-d42e-4898-996b-8c271a1817c2>
+  SvgIcon: ""
+  SetupScript:
+    code: ""
+  Description: ""
+  VersionMajor: 0
+  VersionMinor: 0
+  VersionPatch: 0
+  VersionPrerelease: ""
+  UpdateOrder: 0
+  RunInEditor: false
+  ComponentUid: bc274eeb-172b-458b-9b30-b54172c75dfa
+  ExportUid: 00000000-0000-0000-0000-000000000000
+  PackagePolicy: CanBeUnpacked
+  ScriptInputsHidden:
+    bridgeAddress: false
+  ScriptTypesHidden:
+    {}
+  ReadMe: !<reference> 00000000-0000-0000-0000-000000000000
+  DeclarationFile: !<reference> 00000000-0000-0000-0000-000000000000
+  Tags:
+    []
+  Attachments:
+    []
+  DefaultScriptInputs:
+    - bridgeAddress: "127.0.0.1:8787"
+  ScriptTypes:
+    -
+      {}
+  InputLines:
+    - '// @input string bridgeAddress = "127.0.0.1:8787" {"hint":"Bridge host:port"}'

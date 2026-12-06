@@ -1,0 +1,15 @@
+{
+  "name": "thinking-glasses-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local companion that turns one coding-agent session into Thinking Glasses city events.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "simulate": "node server.js --simulate",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
