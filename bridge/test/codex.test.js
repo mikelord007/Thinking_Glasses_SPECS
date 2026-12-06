@@ -1,0 +1,65 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const { City } = require("../lib/city");
+const { CodexAdapter } = require("../lib/codex");
+
+// Payload shapes below were captured from codex-cli 0.171.0's app-server.
+function makeAdapter(lensConnected = true) {
+  const events = [];
+  const sent = [];
+  const city = new City((e) => events.push(e), () => {});
+  const adapter = new CodexAdapter(city, () => {}, { lensConnected: () => lensConnected });
+  adapter._send = (msg) => sent.push(msg);
+  adapter._bindRoot({ id: "root", cwd: path.join(__dirname, "..") });
+  return { adapter, events, sent };
+}
+const question = { id: 7, method: "item/tool/requestUserInput", params: { threadId: "root", questions: [{ id: "q1", question: "Q?", options: [{ label: "A" }, { label: "B" }] }] } };
+
+test("codex: a sub-agent announced on the parent thread becomes one worker", () => {
+  const { adapter, events } = makeAdapter();
+  const item = { type: "subAgentActivity", kind: "started", agentThreadId: "child", agentPath: "/root/worker" };
+  adapter._onNotification("item/started", { threadId: "root", item });
+  adapter._onNotification("item/completed", { threadId: "root", item });
+  const spawns = events.filter((e) => e.type === "agent_spawn" && e.role === "worker");
+  assert.deepEqual(spawns.map((e) => [e.agentId, e.label]), [["child", "Worker"]]);
+});
+
+test("codex: a child's file change puts it at the building that owns the file", () => {
+  const { adapter, events } = makeAdapter();
+  adapter._onNotification("item/started", { threadId: "root", item: { type: "subAgentActivity", kind: "started", agentThreadId: "child", agentPath: "/root/worker" } });
+  adapter._onNotification("item/started", { threadId: "child", item: { type: "fileChange", changes: [{ path: path.join(__dirname, "city.test.js") }] } });
+  const edit = events.filter((e) => e.type === "agent_activity" && e.action === "edit").at(-1);
+  assert.equal(edit.agentId, "child");
+  assert.equal(edit.file, "test/city.test.js");
+});
+
+test("codex: a failed command never raises a hand", () => {
+  const { adapter, events } = makeAdapter();
+  adapter._onNotification("item/completed", { threadId: "root", item: { type: "commandExecution", command: "npm test", exitCode: 1 } });
+  assert.equal(events.filter((e) => e.type === "input_request").length, 0);
+});
+
+test("codex: a Lens answer is sent once and acked only when the server resolves the request", async () => {
+  const { adapter, events, sent } = makeAdapter();
+  adapter._onServerRequest(question);
+  assert.equal(events.at(-1).type, "input_request");
+  assert.equal(events.at(-1).replyChannel, "lens");
+  adapter.city.answer("codex-7", "B");
+  adapter.city.answer("codex-7", "A");
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, [{ id: 7, result: { answers: { q1: { answers: ["B"] } } } }]);
+  assert.equal(events.filter((e) => e.type === "input_ack").length, 0);
+  adapter._onNotification("serverRequest/resolved", { threadId: "root", requestId: 7 });
+  assert.equal(events.at(-1).type, "input_ack");
+  adapter._onNotification("item/started", { threadId: "root", item: { type: "agentMessage" } });
+  assert.ok(events.some((e) => e.type === "resume" && e.requestId === "codex-7"));
+});
+
+test("codex: without a Lens the question stays in the terminal", () => {
+  const { adapter, events, sent } = makeAdapter(false);
+  adapter._onServerRequest(question);
+  assert.equal(events.at(-1).replyChannel, "terminal");
+  adapter.city.answer("codex-7", "A");
+  assert.equal(sent.length, 0);
+});
