@@ -5,7 +5,6 @@
     - !<own> 00000000-0000-0065-0000-000000000064
     - !<own> 0005641c-028d-459a-0000-000000014b4d
     - !<own> f5d74682-203a-4970-81ea-9fa7b88c96bb
-    - !<own> de8a45f2-74d4-44e7-8ba6-72d1221ab0f3
     - !<own> 7623d831-9409-440b-bf13-a1b567661ce7
     - !<own> 06b93aa0-1212-403d-a7a7-a50119ae334e
     - !<own> 00b925bf-2ddf-4ae7-b784-fe5c9aa52220
@@ -1943,22 +1942,6 @@
     []
   Components:
     []
-- !<ScriptComponent/953fec73-6f18-4324-8627-b76ef9d6d667>
-  PrefabRemaps:
-    []
-  Name: NetTest
-  Enabled: true
-  ScriptAsset: !<reference> 5d6f9a2f-ca4d-4f92-b4d5-8baf46132272
-  ScriptInputsDefault:
-    bridgeAddress: true
-  ScriptTypesDefault:
-    {}
-  ScriptInputs:
-    "":
-      bridgeAddress: "127.0.0.1:8787"
-  ScriptTypes:
-    "":
-      {}
 - !<SceneObject/97646981-b545-41af-baf1-05a519c5463b>
   PrefabRemaps:
     - 74ad1ba1-9812-45b5-aee2-14a7011c1920: 36e2aa61-802e-4051-5675-305b5f316f1d
@@ -2979,21 +2962,6 @@
     - !<own> d4a9c5e3-fe96-4824-9b20-59f5ad39eabd
   Components:
     []
-- !<SceneObject/de8a45f2-74d4-44e7-8ba6-72d1221ab0f3>
-  PrefabRemaps:
-    []
-  Name: NetTest
-  Enabled: false
-  Layers: 1
-  LocalTransform: !<TransformEntity>
-    Position: {x: 0.000000, y: 0.000000, z: 0.000000}
-    Rotation: {x: 0.000000, y: 0.000000, z: 0.000000}
-    Scale: {x: 1.000000, y: 1.000000, z: 1.000000}
-    HasSegmentScaleCompensation: false
-  Children:
-    []
-  Components:
-    - !<own> 953fec73-6f18-4324-8627-b76ef9d6d667
 - !<AudioComponent/dea2560f-8b4f-4ac2-adcb-54a3de69a5f9>
   PrefabRemaps:
     []
