@@ -1,0 +1,47 @@
+- !<AssetImportMetadata/6c9a0952-f07f-402c-a624-d429d8c65447>
+  ImportedAssetIds:
+    TypeScriptAsset: !<reference> aaf6538b-634c-431c-ae0a-db0c230aed83
+  ImporterName: TypeScriptAssetImporter
+  PrimaryAsset: !<reference> aaf6538b-634c-431c-ae0a-db0c230aed83
+  PackageType: NotAPackage
+  LegacyPackagePolicy: ~
+  ExtraData:
+    {}
+  AssetDataMap:
+    TypeScriptAsset: !<own> 09bf3d47-33c2-45d6-953b-4df56d8f40a6
+  DependentFiles:
+    []
+  ImporterSettings: !<AssetImporterSettings>
+    {}
+  CompressionSettings: !<own> 00000000-0000-0000-0000-000000000000
+- !<TypeScriptAssetData/09bf3d47-33c2-45d6-953b-4df56d8f40a6>
+  SvgIcon: ""
+  SetupScript:
+    code: ""
+  Description: ""
+  VersionMajor: 0
+  VersionMinor: 0
+  VersionPatch: 0
+  VersionPrerelease: ""
+  UpdateOrder: 0
+  RunInEditor: false
+  ComponentUid: d7c8ea50-e3e0-4af8-8255-14840916109b
+  ExportUid: 00000000-0000-0000-0000-000000000000
+  PackagePolicy: CanBeUnpacked
+  ScriptInputsHidden:
+    sentHoldSec: false
+  ScriptTypesHidden:
+    {}
+  ReadMe: !<reference> 00000000-0000-0000-0000-000000000000
+  DeclarationFile: !<reference> 00000000-0000-0000-0000-000000000000
+  Tags:
+    []
+  Attachments:
+    []
+  DefaultScriptInputs:
+    - sentHoldSec: 1.200000
+  ScriptTypes:
+    -
+      {}
+  InputLines:
+    - "// @input float sentHoldSec = 1.2 {\"hint\":\"Seconds Main keeps the card on 'Sent' before hiding it. The card itself runs no timer.\", \"widget\":\"slider\", \"min\":0.5, \"max\":3, \"step\":0.1}"

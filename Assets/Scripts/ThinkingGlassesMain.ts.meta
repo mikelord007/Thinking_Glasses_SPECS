@@ -1,0 +1,110 @@
+- !<AssetImportMetadata/33860042-86bd-4300-ab8b-e64261f0255b>
+  ImportedAssetIds:
+    TypeScriptAsset: !<reference> c7cde2ca-a00e-4f63-bd54-d374eea2a865
+  ImporterName: TypeScriptAssetImporter
+  PrimaryAsset: !<reference> c7cde2ca-a00e-4f63-bd54-d374eea2a865
+  PackageType: NotAPackage
+  LegacyPackagePolicy: ~
+  ExtraData:
+    {}
+  AssetDataMap:
+    TypeScriptAsset: !<own> c4810604-28d3-4472-a628-c793286c0f3c
+  DependentFiles:
+    []
+  ImporterSettings: !<AssetImporterSettings>
+    {}
+  CompressionSettings: !<own> 00000000-0000-0000-0000-000000000000
+- !<TypeScriptAssetData/c4810604-28d3-4472-a628-c793286c0f3c>
+  SvgIcon: ""
+  SetupScript:
+    code: ""
+  Description: ""
+  VersionMajor: 0
+  VersionMinor: 0
+  VersionPatch: 0
+  VersionPrerelease: ""
+  UpdateOrder: 0
+  RunInEditor: false
+  ComponentUid: da2c53bd-40be-4727-b4a0-897f71c318e5
+  ExportUid: 00000000-0000-0000-0000-000000000000
+  PackagePolicy: CanBeUnpacked
+  ScriptInputsHidden:
+    arrowFadeSec: false
+    bridgeAddress: false
+    bubbleTemplate: false
+    bubblesRoot: false
+    buildingSlot0: false
+    buildingSlot1: false
+    buildingSlot2: false
+    camera: false
+    chimeAudio: false
+    chimeVolume: false
+    cityRoot: false
+    debugColliders: false
+    figuresRoot: false
+    labels: false
+    modeBar: false
+    offscreenArrow: false
+    questionCard: false
+    replayAckDelaySec: false
+    replayRequestDelaySec: false
+    replayResumeDelaySec: false
+    townSquare: false
+    vertexColorMaterial: false
+  ScriptTypesHidden:
+    {}
+  ReadMe: !<reference> 00000000-0000-0000-0000-000000000000
+  DeclarationFile: !<reference> 00000000-0000-0000-0000-000000000000
+  Tags:
+    []
+  Attachments:
+    []
+  DefaultScriptInputs:
+    - debugColliders: false
+      modeBar: !<MappingBased.AssignableType_1> 00000000-0000-0000-0000-000000000000
+      questionCard: !<MappingBased.AssignableType_2> 00000000-0000-0000-0000-000000000000
+      labels: !<MappingBased.AssignableType_3> 00000000-0000-0000-0000-000000000000
+      offscreenArrow: !<MappingBased.AssignableType_4> 00000000-0000-0000-0000-000000000000
+      cityRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      buildingSlot0: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      buildingSlot1: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      buildingSlot2: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      townSquare: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      figuresRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      bubblesRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      bubbleTemplate: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      camera: !<reference.Camera> 00000000-0000-0000-0000-000000000000
+      chimeAudio: !<reference.AudioComponent> 00000000-0000-0000-0000-000000000000
+      vertexColorMaterial: !<reference.Material> 00000000-0000-0000-0000-000000000000
+      bridgeAddress: "127.0.0.1:8787"
+      replayRequestDelaySec: !<float> 8.000000
+      replayAckDelaySec: 0.800000
+      replayResumeDelaySec: 2.500000
+      arrowFadeSec: !<float> 3.000000
+      chimeVolume: 0.600000
+  ScriptTypes:
+    -
+      {}
+  InputLines:
+    - '// @input bool debugColliders {"hint":"Wireframe every collider under CityRoot (takes effect on preview restart)"}'
+    - // @input AssignableType_1 modeBar
+    - // @input AssignableType_2 questionCard
+    - // @input AssignableType_3 labels
+    - // @input AssignableType_4 offscreenArrow
+    - // @input SceneObject cityRoot
+    - // @input SceneObject buildingSlot0
+    - // @input SceneObject buildingSlot1
+    - // @input SceneObject buildingSlot2
+    - '// @input SceneObject townSquare {"hint":"Anchor for the parent agent; cards for square/parent requests open above it"}'
+    - // @input SceneObject figuresRoot
+    - // @input SceneObject bubblesRoot
+    - '// @input SceneObject bubbleTemplate {"hint":"Disabled object holding the QuestionBubble.glb instance; cloned per request"}'
+    - // @input Component.Camera camera
+    - '// @input Component.AudioComponent chimeAudio {"hint":"Spatial AudioComponent on CityRoot (RequestChime)"}'
+    - '// @input Asset.Material vertexColorMaterial {"hint":"Unlit vertex-colour material used by the code-authored buildings and figures"}'
+    - '// @input string bridgeAddress = "127.0.0.1:8787" {"hint":"Bridge host:port for Live (ws://<address>/, HTTP polling fallback)"}'
+    - '// @input float replayRequestDelaySec = 8 {"hint":"Replay: seconds until the API worker asks its question", "widget":"slider", "min":3, "max":30, "step":0.5}'
+    - "// @input float replayAckDelaySec = 0.8 {\"hint\":\"Replay: seconds from the answer to the acknowledgement ('Sent')\", \"widget\":\"slider\", \"min\":0.2, \"max\":3, \"step\":0.1}"
+    - '// @input float replayResumeDelaySec = 2.5 {"hint":"Replay: seconds from the acknowledgement to the resume event (hand lowers)", "widget":"slider", "min":1, "max":8, "step":0.1}'
+    - '// @input float arrowFadeSec = 3 {"hint":"Seconds before the out-of-view arrow fades", "widget":"slider", "min":1, "max":10, "step":0.5}'
+    - '// @input float chimeVolume = 0.6 {"widget":"slider", "min":0, "max":1, "step":0.05}'

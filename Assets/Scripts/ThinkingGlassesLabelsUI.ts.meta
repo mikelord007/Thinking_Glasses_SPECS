@@ -1,0 +1,62 @@
+- !<AssetImportMetadata/45f57127-73b9-4ac0-a88b-b61565a4f426>
+  ImportedAssetIds:
+    TypeScriptAsset: !<reference> 5ecf44fe-8a67-4c39-891b-a2891f8c61b7
+  ImporterName: TypeScriptAssetImporter
+  PrimaryAsset: !<reference> 5ecf44fe-8a67-4c39-891b-a2891f8c61b7
+  PackageType: NotAPackage
+  LegacyPackagePolicy: ~
+  ExtraData:
+    {}
+  AssetDataMap:
+    TypeScriptAsset: !<own> fba1cda6-8e08-4c27-94e6-26a8b7528189
+  DependentFiles:
+    []
+  ImporterSettings: !<AssetImporterSettings>
+    {}
+  CompressionSettings: !<own> 00000000-0000-0000-0000-000000000000
+- !<TypeScriptAssetData/fba1cda6-8e08-4c27-94e6-26a8b7528189>
+  SvgIcon: ""
+  SetupScript:
+    code: ""
+  Description: ""
+  VersionMajor: 0
+  VersionMinor: 0
+  VersionPatch: 0
+  VersionPrerelease: ""
+  UpdateOrder: 0
+  RunInEditor: false
+  ComponentUid: 9b92e16f-d1fd-446c-a8f9-dd5156c87178
+  ExportUid: 00000000-0000-0000-0000-000000000000
+  PackagePolicy: CanBeUnpacked
+  ScriptInputsHidden:
+    buildingLabel0Root: false
+    buildingLabel1Root: false
+    buildingLabel2Root: false
+    interiorTagRoot: false
+    standInLabelRoot: false
+    standInText: false
+  ScriptTypesHidden:
+    {}
+  ReadMe: !<reference> 00000000-0000-0000-0000-000000000000
+  DeclarationFile: !<reference> 00000000-0000-0000-0000-000000000000
+  Tags:
+    []
+  Attachments:
+    []
+  DefaultScriptInputs:
+    - buildingLabel0Root: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      buildingLabel1Root: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      buildingLabel2Root: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      interiorTagRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      standInLabelRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
+      standInText: ""
+  ScriptTypes:
+    -
+      {}
+  InputLines:
+    - // @input SceneObject buildingLabel0Root
+    - // @input SceneObject buildingLabel1Root
+    - // @input SceneObject buildingLabel2Root
+    - // @input SceneObject interiorTagRoot
+    - // @input SceneObject standInLabelRoot
+    - // @input string standInText
