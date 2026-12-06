@@ -170,13 +170,14 @@ class CodexAdapter {
     this.log("codex turn started on", this.rootId);
   }
 
-  async _adoptChild(thread) {
+  async _adoptChild(thread, subscribe = true) {
     if (!thread || !thread.id || this.threads.has(thread.id)) return;
     const base = thread.agentNickname || thread.agentRole || "Worker";
     const n = (this.labelCounts.get(base) || 0) + 1;
     this.labelCounts.set(base, n);
     this.threads.set(thread.id, { agentId: thread.id });
     this.city.spawn(thread.id, "worker", n > 1 ? `${base} ${n}` : base);
+    if (!subscribe) return;
     try {
       await this.rpc("thread/resume", { threadId: thread.id, excludeTurns: true });
     } catch (e) {
@@ -193,13 +194,17 @@ class CodexAdapter {
   _onNotification(method, p) {
     if (method === "thread/started") {
       const thread = p.thread || {};
+      if (process.env.TG_CODEX_DEBUG) this.log("codex raw thread/started", JSON.stringify({ ...thread, turns: undefined }).slice(0, 700));
       if (!this.rootId && !thread.parentThreadId) return void this._tryAdopt(thread.id);
       if (this.rootId && thread.parentThreadId && this.threads.has(thread.parentThreadId)) return void this._adoptChild(thread);
       return;
     }
     if (method === "serverRequest/resolved") return this._requestResolved(p.requestId);
     const agentId = p.threadId ? this._agentFor(p.threadId) : null;
-    if (!agentId) return;
+    if (!agentId) {
+      if (process.env.TG_CODEX_DEBUG && p.threadId) this.log("codex event from unknown thread", method, p.threadId, (p.item && p.item.type) || "");
+      return;
+    }
 
     if (this.awaitingResume && /^(item|turn)\//.test(method)) {
       this.city.resume(this.awaitingResume);
@@ -217,6 +222,7 @@ class CodexAdapter {
     if (method === "item/started" || method === "item/completed") {
       const item = p.item || {};
       this.log("codex item", method, item.type || "", agentId);
+      if (process.env.TG_CODEX_DEBUG && /collab|subAgent|fileChange/.test(item.type || "")) this.log("codex raw item", JSON.stringify(item).slice(0, 900));
       if (item.type === "fileChange" && method === "item/started") {
         const change = (item.changes || [])[0];
         const rel = change ? relativeToRepo(this.root, change.path) : null;
@@ -228,6 +234,16 @@ class CodexAdapter {
       } else if (item.type === "commandExecution" && method === "item/completed" && item.exitCode) {
         // A failing command is activity, never a request for a decision.
         this.city.activity(agentId, { action: "run", detail: "failed: " + clip(item.command) });
+      } else if (item.type === "subAgentActivity" && item.agentThreadId) {
+        // Observed on codex-cli 0.171.0: this item on the parent thread is how a
+        // child is announced; the child's own events then arrive unasked.
+        if (item.kind === "started") {
+          const name = String(item.agentPath || "").split("/").filter(Boolean).pop() || "worker";
+          void this._adoptChild({ id: item.agentThreadId, agentNickname: name.charAt(0).toUpperCase() + name.slice(1) }, false);
+        } else if (item.kind === "completed" || item.kind === "interrupted") {
+          const child = this._agentFor(item.agentThreadId);
+          if (child) this.city.done(child);
+        }
       } else if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
         for (const id of item.receiverThreadIds || []) {
           const state = (item.agentsStates || {})[id] || {};
@@ -279,7 +295,8 @@ class CodexAdapter {
 
 function clip(s, n = 80) {
   if (!s) return "";
-  const t = String(s).replace(/\s+/g, " ").trim();
+  // Codex wraps commands in a shell launcher on Windows; show the command itself.
+  const t = String(s).replace(/^"?[^"]*(pwsh|powershell|bash|cmd)(\.exe)?"?\s+(-Command|-lc|-c|\/c)\s+/i, "").replace(/^['"]|['"]$/g, "").replace(/\s+/g, " ").trim();
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
 }
 
