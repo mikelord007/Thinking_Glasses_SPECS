@@ -1,0 +1,19 @@
+import {scenariosIndex} from "Leaf.lspkg/Scenarios/decorator/ScenarioIndexDecorator"
+import {ScenarioMetadata} from "Leaf.lspkg/Scenarios/scenario/ScenarioMetadata"
+import {TGReadCityScenario} from "./TGReadCityScenario"
+import {TGLookAwayFadeScenario} from "./TGLookAwayScenarios"
+import {TGLookAwayTurnScenario} from "./TGLookAwayTurnScenario"
+import {TGResolveTwoClicksScenario} from "./TGResolveScenarios"
+import {TGDismissCardScenario} from "./TGDismissCardScenario"
+
+@component
+export class LeafIndex extends BaseScriptComponent {
+  @scenariosIndex
+  static scenariosIndex: ScenarioMetadata[] = [
+    {id: "c1-read-city", typename: TGReadCityScenario.getTypeName()},
+    {id: "c2a-look-away-arrow-fades", typename: TGLookAwayFadeScenario.getTypeName()},
+    {id: "c2b-look-away-turn-to-city", typename: TGLookAwayTurnScenario.getTypeName()},
+    {id: "c3-resolve-two-clicks", typename: TGResolveTwoClicksScenario.getTypeName()},
+    {id: "c3-dismiss-card-bubble-returns", typename: TGDismissCardScenario.getTypeName()},
+  ]
+}
