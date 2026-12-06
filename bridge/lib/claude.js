@@ -142,8 +142,10 @@ class ClaudeAdapter {
     }
 
     const pending = this.city.request(requestId, agentId, q.question, options, "lens");
-    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), LENS_ANSWER_WAIT_MS));
+    let timer;
+    const timeout = new Promise((resolve) => (timer = setTimeout(() => resolve(null), LENS_ANSWER_WAIT_MS)));
     const answer = await Promise.race([pending, timeout]);
+    clearTimeout(timer);
     if (answer == null) {
       this.city.fallBackToTerminal(requestId);
       return undefined;
