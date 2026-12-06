@@ -1,0 +1,286 @@
+// Codex adapter. The bridge owns a `codex app-server` on a local WebSocket and
+// joins as a second client; the user's own terminal UI attaches with
+//   codex --remote ws://127.0.0.1:<port> -C <repo>
+// (or the bridge drives one prompt itself with --codex-prompt, for unattended
+// verification). Threads are the identities: the root thread is the parent,
+// every thread with a parentThreadId is a worker.
+//
+// Written against the protocol schema of codex-cli 0.171.0
+// (`codex app-server generate-ts --experimental`).
+const { spawn, execFile } = require("child_process");
+const http = require("http");
+const WebSocket = require("ws");
+const { deriveLandmarks, relativeToRepo, buildingFor } = require("./landmarks");
+
+const PARENT = "parent";
+const MAX_LENS_OPTIONS = 2;
+
+class CodexAdapter {
+  constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false }) {
+    this.city = city;
+    this.log = log;
+    this.lensConnected = lensConnected;
+    this.port = port;
+    this.prompt = prompt;
+    this.cwd = cwd;
+    this.planMode = planMode;
+    this.url = `ws://127.0.0.1:${port}`;
+    this.nextId = 1;
+    this.waiting = new Map(); // rpc id -> {resolve, reject}
+    this.threads = new Map(); // threadId -> {agentId, cwd}
+    this.rootId = null;
+    this.root = null;
+    this.landmarks = [];
+    this.requests = new Map(); // rpc request id -> {requestId, answeredByLens}
+    this.awaitingResume = null;
+    this.labelCounts = new Map();
+    this.server = null;
+  }
+
+  async start() {
+    this.server = spawn("codex", ["app-server", "--listen", this.url], { shell: true, stdio: ["ignore", "pipe", "pipe"] });
+    this.server.stderr.on("data", (d) => this.log("codex app-server:", d.toString().trim().slice(0, 300)));
+    this.server.on("exit", (code) => this.log("codex app-server exited", String(code)));
+    await this._waitReady();
+    await this._connect();
+    this.log(`codex adapter ready. Attach your terminal with: codex --remote ${this.url} -C <repo>`);
+    if (this.prompt) await this._drive();
+    else this._discoverLoop();
+  }
+
+  stop() {
+    if (this.ws) this.ws.close();
+    if (this.server && this.server.pid) execFile("taskkill", ["/pid", String(this.server.pid), "/T", "/F"], () => {});
+  }
+
+  _waitReady() {
+    return new Promise((resolve, reject) => {
+      const started = Date.now();
+      const probe = () => {
+        http.get(`http://127.0.0.1:${this.port}/readyz`, (res) => {
+          res.resume();
+          if (res.statusCode === 200) resolve();
+          else retry();
+        }).on("error", retry);
+      };
+      const retry = () => (Date.now() - started > 20000 ? reject(new Error("codex app-server did not become ready")) : setTimeout(probe, 300));
+      probe();
+    });
+  }
+
+  _connect() {
+    return new Promise((resolve, reject) => {
+      this.ws = new WebSocket(this.url);
+      this.ws.on("error", (e) => { this.log("codex socket error", String(e)); reject(e); });
+      this.ws.on("close", () => this.log("codex socket closed"));
+      this.ws.on("message", (data) => this._onMessage(JSON.parse(data.toString())));
+      this.ws.on("open", async () => {
+        try {
+          const init = await this.rpc("initialize", {
+            clientInfo: { name: "thinking_glasses_bridge", title: null, version: "0.1.0" },
+            capabilities: {
+              experimentalApi: true,
+              requestAttestation: false,
+              optOutNotificationMethods: ["item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/commandExecution/outputDelta"],
+            },
+          });
+          this.log("codex initialized", init.userAgent || "");
+          this._send({ method: "initialized" });
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      });
+    });
+  }
+
+  _send(msg) {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  rpc(method, params) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this._send({ id, method, params });
+    });
+  }
+
+  _onMessage(msg) {
+    if (msg.id !== undefined && msg.method === undefined) {
+      const w = this.waiting.get(msg.id);
+      if (!w) return;
+      this.waiting.delete(msg.id);
+      if (msg.error) w.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else w.resolve(msg.result);
+      return;
+    }
+    if (msg.id !== undefined) return this._onServerRequest(msg);
+    this._onNotification(msg.method, msg.params || {});
+  }
+
+  // ---- session discovery -------------------------------------------------
+  async _discoverLoop() {
+    while (!this.rootId && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        const loaded = await this.rpc("thread/loaded/list", {});
+        const ids = loaded.data || loaded.threadIds || [];
+        for (const id of ids) {
+          if (this.rootId) break;
+          await this._tryAdopt(id);
+        }
+      } catch (e) {
+        this.log("codex discover error", String(e.message));
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+
+  async _tryAdopt(threadId) {
+    try {
+      const res = await this.rpc("thread/resume", { threadId, excludeTurns: true });
+      const thread = res.thread || { id: threadId };
+      if (thread.parentThreadId) return; // a child; its root will pull it in
+      this._bindRoot(thread);
+    } catch (e) {
+      // "no rollout found" until the first turn has been written; try again next round.
+    }
+  }
+
+  _bindRoot(thread) {
+    if (this.rootId) return;
+    this.rootId = thread.id;
+    this.root = thread.cwd || this.cwd || process.cwd();
+    this.landmarks = deriveLandmarks(this.root);
+    this.threads.set(thread.id, { agentId: PARENT });
+    this.log("bound to codex thread", thread.id, "repo", this.root, "landmarks", this.landmarks.map((l) => l.dir));
+    this.city.reset({ provider: "codex", sessionId: thread.id, task: this.prompt ? clip(this.prompt) : "", buildings: this.landmarks });
+    this.city.spawn(PARENT, "parent", "Parent");
+  }
+
+  /** Unattended run: the bridge starts the thread and sends one prompt. */
+  async _drive() {
+    const started = await this.rpc("thread/start", { cwd: this.cwd, approvalPolicy: "never", sandbox: "workspace-write" });
+    this._bindRoot(started.thread);
+    const params = { threadId: this.rootId, input: [{ type: "text", text: this.prompt, text_elements: [] }] };
+    if (this.planMode) {
+      params.collaborationMode = { mode: "plan", settings: { model: started.model, reasoning_effort: started.reasoningEffort || null, developer_instructions: null } };
+    }
+    await this.rpc("turn/start", params);
+    this.log("codex turn started on", this.rootId);
+  }
+
+  async _adoptChild(thread) {
+    if (!thread || !thread.id || this.threads.has(thread.id)) return;
+    const base = thread.agentNickname || thread.agentRole || "Worker";
+    const n = (this.labelCounts.get(base) || 0) + 1;
+    this.labelCounts.set(base, n);
+    this.threads.set(thread.id, { agentId: thread.id });
+    this.city.spawn(thread.id, "worker", n > 1 ? `${base} ${n}` : base);
+    try {
+      await this.rpc("thread/resume", { threadId: thread.id, excludeTurns: true });
+    } catch (e) {
+      this.log("codex could not subscribe to child", thread.id, String(e.message));
+    }
+  }
+
+  _agentFor(threadId) {
+    const t = this.threads.get(threadId);
+    return t ? t.agentId : null;
+  }
+
+  // ---- notifications -----------------------------------------------------
+  _onNotification(method, p) {
+    if (method === "thread/started") {
+      const thread = p.thread || {};
+      if (!this.rootId && !thread.parentThreadId) return void this._tryAdopt(thread.id);
+      if (this.rootId && thread.parentThreadId && this.threads.has(thread.parentThreadId)) return void this._adoptChild(thread);
+      return;
+    }
+    if (method === "serverRequest/resolved") return this._requestResolved(p.requestId);
+    const agentId = p.threadId ? this._agentFor(p.threadId) : null;
+    if (!agentId) return;
+
+    if (this.awaitingResume && /^(item|turn)\//.test(method)) {
+      this.city.resume(this.awaitingResume);
+      this.awaitingResume = null;
+    }
+
+    if (method === "turn/started") {
+      return this.city.activity(agentId, { building: agentId === PARENT ? "square" : null, action: "think" });
+    }
+    if (method === "turn/completed") {
+      if (agentId === PARENT) this.city.activity(PARENT, { building: "square", action: "idle" });
+      else this.city.done(agentId);
+      return;
+    }
+    if (method === "item/started" || method === "item/completed") {
+      const item = p.item || {};
+      this.log("codex item", method, item.type || "", agentId);
+      if (item.type === "fileChange" && method === "item/started") {
+        const change = (item.changes || [])[0];
+        const rel = change ? relativeToRepo(this.root, change.path) : null;
+        const building = rel ? buildingFor(this.landmarks, rel) : null;
+        this.city.activity(agentId, { building: building && building !== "square" ? building : agentId === PARENT ? "square" : null, action: "edit", file: rel });
+      } else if (item.type === "commandExecution" && method === "item/started") {
+        const failed = false;
+        this.city.activity(agentId, { action: "run", detail: clip(item.command), failed });
+      } else if (item.type === "commandExecution" && method === "item/completed" && item.exitCode) {
+        // A failing command is activity, never a request for a decision.
+        this.city.activity(agentId, { action: "run", detail: "failed: " + clip(item.command) });
+      } else if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
+        for (const id of item.receiverThreadIds || []) {
+          const state = (item.agentsStates || {})[id] || {};
+          void this._adoptChild({ id, agentNickname: state.nickname || null, agentRole: null });
+        }
+        if (method === "item/started") this.city.activity(agentId, { action: "think", detail: "delegating: " + clip(item.prompt) });
+      }
+    }
+  }
+
+  // ---- requests for a decision --------------------------------------------
+  _onServerRequest(msg) {
+    if (msg.method !== "item/tool/requestUserInput") {
+      // Approvals and other prompts stay with the terminal UI.
+      return this.log("codex server request left to the terminal", msg.method);
+    }
+    const p = msg.params || {};
+    const agentId = this._agentFor(p.threadId) || PARENT;
+    const questions = p.questions || [];
+    const q = questions[0];
+    if (!q) return;
+    const requestId = `codex-${msg.id}`;
+    const options = (q.options || []).map((o) => String(o.label));
+    const lensCanAnswer = questions.length === 1 && !q.isSecret && options.length >= 1 && options.length <= MAX_LENS_OPTIONS && this.lensConnected();
+    this.requests.set(String(msg.id), { requestId, answer: null });
+    this.log("codex asks for input", requestId, q.question, "lensCanAnswer=" + lensCanAnswer);
+    const pending = this.city.request(requestId, agentId, q.question, options, lensCanAnswer ? "lens" : "terminal");
+    if (!lensCanAnswer) return;
+    pending.then((answer) => {
+      if (answer == null) return;
+      const entry = this.requests.get(String(msg.id));
+      if (!entry) return; // already resolved elsewhere (answered in the terminal)
+      entry.answer = answer;
+      this.log("returning lens answer to codex thread", p.threadId, requestId, answer);
+      this._send({ id: msg.id, result: { answers: { [q.id]: { answers: [answer] } } } });
+    });
+  }
+
+  /** The server confirms the request is settled (by us or by the terminal). */
+  _requestResolved(rpcRequestId) {
+    const entry = this.requests.get(String(rpcRequestId));
+    if (!entry) return;
+    this.requests.delete(String(rpcRequestId));
+    this.log("codex request resolved", entry.requestId, "lensAnswer", entry.answer);
+    if (entry.answer != null) this.city.ack(entry.requestId, entry.answer);
+    this.awaitingResume = entry.requestId;
+  }
+}
+
+function clip(s, n = 80) {
+  if (!s) return "";
+  const t = String(s).replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+
+module.exports = { CodexAdapter };

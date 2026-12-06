@@ -2,7 +2,10 @@
 // Thinking Glasses bridge: a thin local companion between one coding-agent
 // session and the Lens. See PROTOCOL.md for the event shapes.
 //
-//   node server.js [--port 8787] [--simulate]
+//   node server.js [--port 8787]                 Claude Code (hooks POST to /hook/claude)
+//   node server.js --provider codex [--codex-port 4500]
+//                  [--codex-cwd <repo> --codex-prompt "<task>" [--codex-plan]]
+//   node server.js --simulate                    scripted scenario over the Live transport
 //
 // Lens transport:   ws://127.0.0.1:<port>/        (primary)
 //                   GET /poll?since=<seq>, POST /answer   (HTTP fallback)
@@ -13,6 +16,7 @@ const path = require("path");
 const { WebSocketServer } = require("ws");
 const { City } = require("./lib/city");
 const { ClaudeAdapter } = require("./lib/claude");
+const { CodexAdapter } = require("./lib/codex");
 const { runSimulation } = require("./lib/simulate");
 
 const args = process.argv.slice(2);
@@ -146,4 +150,17 @@ wss.on("connection", (ws, req) => {
 server.listen(PORT, HOST, () => {
   log(`bridge listening ws://${HOST}:${PORT}/  (http fallback: GET /poll, POST /answer)`);
   if (flag("--simulate")) runSimulation(city, log);
+  if (opt("--provider", "claude") === "codex") {
+    const codex = new CodexAdapter(city, log, {
+      lensConnected,
+      port: Number(opt("--codex-port", 4500)),
+      prompt: opt("--codex-prompt", null),
+      cwd: opt("--codex-cwd", null),
+      planMode: flag("--codex-plan"),
+    });
+    codex.start().catch((e) => log("codex adapter failed to start:", String(e && e.message ? e.message : e)));
+    const shutdown = () => { codex.stop(); setTimeout(() => process.exit(0), 300); };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+  }
 });
