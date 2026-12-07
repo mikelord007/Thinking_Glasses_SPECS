@@ -3,8 +3,8 @@
  * the files to how the whole project works.
  *
  * Opening it hides the city (every child of CityRoot except this view; the
- * session, state, figures and bubbles keep running underneath) and unfolds a
- * blueprint board in the same footprint, tilted toward the seat:
+ * session, state, figures and bubbles keep running underneath) and stands a
+ * blueprint board upright in front of the wearer, like a whiteboard ([front-cards]):
  *  - a raised slab per component with its name, one purpose line and a meta
  *    line; primary parts large, external actors (outside the repo) in a
  *    coral column at the left, the supporting group (tests, docs, tooling)
@@ -16,7 +16,7 @@
  *    what the scan cut or cannot see (pinch it for the details);
  *  - an amber badge when an agent is waiting for an answer.
  * Pinching a slab selects it: its module chips appear inside it, its links
- * light up, the detail card stands behind the board. Pinching a label shows
+ * light up, the detail card covers the board just in front of it. Pinching a label shows
  * that link's evidence. The layout never moves while inspecting.
  *
  * Closing (Back, or the Architecture action again) re-enables exactly what it
@@ -50,7 +50,6 @@ import {
   ARCH_VIEW_DIST,
   ArchLayout,
   ArchTextRole,
-  BOARD_MAX_D,
   DistrictInfo,
   FACE,
   FRONT_BAND_D,
@@ -63,6 +62,7 @@ import {
   modelFromEdges,
 } from "./ThinkingGlassesArchitectureModel";
 import { InfoRow, ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
+import { FrontPose, frontBottom, frontFitScale, frontLookAt, frontPose } from "./ThinkingGlassesFrontPlacement"; // [front-cards]
 
 // ---- Names (LEAF reads these) ----------------------------------------------------
 export const ArchitectureNames = {
@@ -79,19 +79,15 @@ export const ArchitectureNames = {
   empty: "ArchEmpty",
 };
 
-// ---- Pose (CityRoot-local) ---------------------------------------------------------
-/** The board's front edge, centred: a little in from the city's front edge, just above the desk. */
-const PIVOT = new vec3(0, 0.4, 11.5);
-/** Tilt of the board toward the seat (degrees): text on it faces the seated eye. */
-const PITCH_DEG = 32;
-/** Turn toward the seat, which is to the left of the city (like the open neighbourhood). */
-const YAW_DEG = -20;
-/** The detail card stands this much nearer the eye than the board's front edge (cm). */
-const CARD_IN_FRONT_CM = 6;
-/** ... and never nearer than this to the eye. */
-const CARD_MIN_DIST_CM = 45;
+// ---- Pose ---------------------------------------------------------------------------
+// [front-cards] The board stands upright in front of the wearer like a whiteboard (taken
+// once on open, then fixed in the world): board-local +Y (its surface normal) faces the
+// wearer, board-local -Z (its back edge) points up. Its front edge (z = 0) is the bottom.
+/** The detail card stands this much nearer the eye than the board, same centre (cm). */
+const CARD_IN_FRONT_CM = 4;
 const OPEN_SEC = 0.5;
-const MIN_SCALE = 0.78;
+/** Below the board's bottom edge: the question badge hangs there. */
+const BELOW_BOARD_CM = 2.2 + 0.3;
 
 // ---- Geometry ------------------------------------------------------------------------
 const BOARD_THICK = 0.3;
@@ -103,6 +99,8 @@ const FACE_LIFT = 0.04;
 const CHIP_LIFT = 0.1;
 const LINE_Y = 0.12;
 const LABEL_LIFT = 0.25;
+/** [front-cards] Connection label plates are this much taller than their layout slot. */
+const LABEL_EXTRA_H = 0.5;
 const LINE_HW = [0, 0.09, 0.13, 0.17];
 const ARROW_LEN = 1.0;
 const ARROW_HALF = 0.5;
@@ -249,16 +247,21 @@ export class ThinkingGlassesArchitectureView {
   private hiddenCity: SceneObject[] = [];
   private openT = 1;
   private scale = 1;
+  /** [front-cards] Where the board stands while open (null when closed). */
+  private front: FrontPose | null = null;
 
   constructor(deps: ArchitectureViewDeps) {
     this.deps = deps;
-    this.root = makeChild(deps.cityRoot, ArchitectureNames.root);
-    this.root.getTransform().setLocalPosition(PIVOT);
+    // [front-cards] Not under CityRoot any more: the board stands in front of the wearer, whatever the city's size or place.
+    this.root = makeChild(deps.uiRoot, ArchitectureNames.root);
     this.root.enabled = false;
+    // Created after the board's root: drawn after (over) it.
     this.card = new ThinkingGlassesInfoCard(deps.uiRoot, ArchitectureNames.card, {
-      width: 34, rows: 8, buttons: 0, viewDistanceCm: ARCH_VIEW_DIST, rowLines: 2,
+      width: 34, rows: 8, buttons: 1, viewDistanceCm: ARCH_VIEW_DIST, rowLines: 2,
+      citySized: false, // [front-cards]
     });
     this.card.onClose = () => this.clearSelection();
+    this.card.onButton = () => this.clearSelection(); // [front-cards] "Back to board"
   }
 
   // ---- Data ------------------------------------------------------------------------
@@ -303,12 +306,15 @@ export class ThinkingGlassesArchitectureView {
       if (this.builtKey !== this.dataKey) this.rebuild();
       this.root.enabled = true;
       this.hideCity();
+      this.front = frontPose(this.deps.camera, this.boardW(), this.boardH()); // [front-cards] taken once, then fixed
+      this.scale = this.front.scale;
       this.openT = 0;
       this.applyPose();
       this.applySelection();
     } else {
       this.card.hide();
       this.cardKind = "";
+      this.front = null;
       this.root.enabled = false;
       this.showCity();
     }
@@ -363,27 +369,43 @@ export class ThinkingGlassesArchitectureView {
 
   // ---- Pose --------------------------------------------------------------------------
 
-  private targetRotation(t: number): quat {
-    const pitch = quat.angleAxis((PITCH_DEG * t * Math.PI) / 180, vec3.right());
-    const yaw = quat.angleAxis((YAW_DEG * Math.PI) / 180, vec3.up());
-    return yaw.multiply(pitch);
+  // [front-cards] begin: upright in front of the wearer.
+  private boardW(): number {
+    return this.layout ? this.layout.boardW : 35;
+  }
+
+  /** Board depth (now its height) plus the badge hanging below it. */
+  private boardH(): number {
+    return (this.layout ? this.layout.boardD : 20) + BELOW_BOARD_CM;
+  }
+
+  /** Board-local to the front pose's frame: stand the board up (its normal toward the wearer). */
+  private targetRotation(): quat {
+    const f = this.front;
+    const stand = quat.angleAxis(Math.PI / 2, vec3.right());
+    return f ? f.rotation.multiply(stand) : stand;
+  }
+
+  /** World position of the board's front-edge centre (root origin) at its final pose. */
+  private targetPosition(): vec3 {
+    const f = this.front;
+    if (!f) return vec3.zero();
+    // The pose's centre is the middle of board + badge: the origin sits below it.
+    const mid = (this.boardH() / 2 - BELOW_BOARD_CM) * this.scale;
+    return f.centre.sub(f.up.uniformScale(mid));
   }
 
   private applyPose(): void {
+    if (!this.front) return;
     const t = this.openT;
     const e = 1 - Math.pow(1 - t, 3);
     const tr = this.root.getTransform();
-    tr.setLocalPosition(PIVOT);
-    tr.setLocalRotation(this.targetRotation(e));
+    tr.setWorldRotation(this.targetRotation());
+    tr.setWorldPosition(this.targetPosition());
     const s = this.scale * (0.9 + 0.1 * e);
-    tr.setLocalScale(new vec3(s, s, s));
+    tr.setWorldScale(new vec3(s, s, s));
   }
-
-  /** World point of a board-local point at the board's final pose. */
-  private boardToWorld(p: vec3): vec3 {
-    const local = this.targetRotation(1).multiplyVec3(p.uniformScale(this.scale)).add(PIVOT);
-    return this.deps.toWorld(local);
-  }
+  // [front-cards] end
 
   // ---- Build -------------------------------------------------------------------------
 
@@ -412,7 +434,11 @@ export class ThinkingGlassesArchitectureView {
     const layout = this.layout;
     const model = this.model;
     const boardD = layout ? layout.boardD : 20;
-    this.scale = layout && layout.boardD > BOARD_MAX_D ? Math.max(MIN_SCALE, BOARD_MAX_D / layout.boardD) : 1;
+    // [front-cards] New data while open: same place, refit the size.
+    if (this.front) {
+      this.scale = frontFitScale(this.boardW(), this.boardH(), this.front.distance);
+      this.applyPose();
+    }
 
     // Static mesh: the board, its rim and grid, and every slab body.
     const part = new MeshPart();
@@ -498,7 +524,9 @@ export class ThinkingGlassesArchitectureView {
     const rows: { text: string; role: ArchTextRole; h: number; color: vec4 }[] = [{ text: s.name, role: s.nameRole, h: FACE.nameH, color: nameColor }];
     if (s.purposeLines > 0) rows.push({ text: s.purpose, role: "Caption", h: s.purposeLines * FACE.lineH, color: TEXT_PALE });
     if (s.meta) rows.push({ text: s.meta, role: "Caption", h: FACE.metaH, color: TEXT_DIM });
-    this.addRows(face, fw, fd, rows, FACE.padX - 0.1, FACE.padY - 0.1, FlexJustify.Start);
+    // [front-cards] Supporting tiles: inner padding so the name does not sit on the top edge.
+    const support = s.tier === "supporting";
+    this.addRows(face, fw, fd, rows, FACE.padX - 0.1 + (support ? 0.3 : 0), FACE.padY - 0.1 + (support ? 0.3 : 0), FlexJustify.Start);
 
     // Module chips: built now, shown only while the component is selected.
     const chips: Plate[] = [];
@@ -558,12 +586,19 @@ export class ThinkingGlassesArchitectureView {
     let label: Plate | null = null;
     if (l.label) {
       const r = l.label.rect;
-      label = this.makePlate(board, ArchitectureNames.labelPrefix + conn.id, new vec3(r.x, LABEL_LIFT, r.z), r.w, r.d, LABEL_FILL[strength], LABEL_BORDER[strength], Math.min(0.6, r.d / 2));
-      this.addRows(label, r.w, r.d, [{ text: conn.label, role: "Caption", h: r.d - 0.2, color: TEXT_WHITE, center: true }], 0.4, 0.1, FlexJustify.Center);
+      // [front-cards] A little taller than its layout slot, text centred with room above and below: it was cut at the top.
+      const ph = r.d + LABEL_EXTRA_H;
+      label = this.makePlate(board, ArchitectureNames.labelPrefix + conn.id, new vec3(r.x, LABEL_LIFT, r.z), r.w, ph, LABEL_FILL[strength], LABEL_BORDER[strength], Math.min(0.6, ph / 2));
+      this.addRows(label, r.w, ph, [{ text: conn.label, role: "Caption", h: r.d, color: TEXT_WHITE, center: true }], 0.4, 0, FlexJustify.Center);
+      const lt = label.texts[0];
+      if (lt) {
+        lt.verticalAlignment = VerticalAlignment.Center;
+        lt.verticalOverflow = VerticalOverflow.Overflow;
+      }
       const collider = label.root.createComponent("Physics.ColliderComponent") as ColliderComponent;
       const box = Shape.createBoxShape();
       // The label root lies flat: its local z is the board's up.
-      box.size = new vec3(r.w + 0.4, r.d + 0.4, 1.2);
+      box.size = new vec3(r.w + 0.4, ph + 0.4, 1.2);
       collider.shape = box;
       const interactable = label.root.createComponent(Interactable.getTypeName()) as Interactable;
       const id = conn.id;
@@ -906,58 +941,26 @@ export class ThinkingGlassesArchitectureView {
     const key = this.cardKind + "|" + this.selectedComp + "|" + this.selectedLink + "|" + this.buildCount;
     if (key === this.cardKey && this.card.isOpen()) return;
     this.cardKey = key;
+    const back = [{ id: "back", label: "Back to board" }]; // [front-cards]
     if (this.cardKind === "component") {
       const v = this.comps[this.selectedComp];
       if (!v) return;
       const c = v.c;
-      this.card.show({ title: c.name + (c.platform ? "  ·  " + c.platform : ""), rows: this.componentRows(c) });
+      this.card.show({ title: c.name + (c.platform ? "  ·  " + c.platform : ""), rows: this.componentRows(c), buttons: back });
     } else if (this.cardKind === "link") {
       const v = this.links[this.selectedLink];
       if (!v) return;
-      this.card.show({ title: this.nameOf(v.conn.from) + " to " + this.nameOf(v.conn.to), rows: this.linkRows(v.conn) });
+      this.card.show({ title: this.nameOf(v.conn.from) + " to " + this.nameOf(v.conn.to), rows: this.linkRows(v.conn), buttons: back });
     } else {
-      this.card.show({ title: this.fallback ? "What this bridge reports" : "What the scan saw", rows: this.limitRows() });
+      this.card.show({ title: this.fallback ? "What this bridge reports" : "What the scan saw", rows: this.limitRows(), buttons: back });
     }
-    // The display is tall and narrow and the tilted board fills most of its height: a ~20 cm card
-    // fits neither above nor below it. So the card covers the half of the board away from what is
-    // inspected: from the board's middle it hangs over the front half (and the empty desk) when the
-    // selection is in the back half, else it stands over the back half. It stands in front of the
-    // whole board, on the eye's line to the board's middle, so no slab cuts through it.
-    // Posed on every new selection.
-    const eye = this.deps.camera.getTransform().getWorldPosition();
-    const d = this.layout ? this.layout.boardD : 20;
-    const mid = this.boardToWorld(new vec3(0, 0, -d / 2));
-    const frontDist = this.boardToWorld(vec3.zero()).distance(eye);
-    const dir = mid.sub(eye).normalize();
-    const up = quat.lookAt(dir.uniformScale(-1), vec3.up()).multiplyVec3(vec3.up());
+    // [front-cards] Same centre as the board, a few cm nearer the wearer, upright: it covers the
+    // board until it is closed ("Back to board" or its X). Posed on every new selection.
+    const f = this.front;
+    if (!f) return;
     const h = this.card.getHeightCm();
-    const hang = this.selectionInBackHalf(mid);
-    let dist = frontDist - CARD_IN_FRONT_CM;
-    if (hang && dir.y < -0.05) {
-      // Hanging, its bottom must stay above the desk the board stands on: come nearer on the same line.
-      const deskY = this.boardToWorld(vec3.zero()).y + 1;
-      dist = Math.min(dist, (deskY + h * up.y - eye.y) / dir.y);
-    }
-    const anchor = eye.add(dir.uniformScale(Math.max(CARD_MIN_DIST_CM, dist)));
-    this.card.setPose(hang ? anchor.sub(up.uniformScale(h)) : anchor, eye);
-  }
-
-  /** The inspected part (or a link's two ends) lies behind the board's middle, seen from the seat. */
-  private selectionInBackHalf(mid: vec3): boolean {
-    const at = this.getComponentWorldPositions();
-    let ids: string[] = [];
-    if (this.cardKind === "component") ids = [this.selectedComp];
-    else if (this.cardKind === "link" && this.links[this.selectedLink]) ids = [this.links[this.selectedLink].conn.from, this.links[this.selectedLink].conn.to];
-    let n = 0;
-    let y = 0;
-    for (const id of ids) if (at[id]) { y += at[id].y; n++; }
-    // The board rises toward the back: higher than its middle is the back half. The scan note is in front.
-    return n > 0 && y / n > mid.y;
-  }
-
-  /** A CityRoot-local direction in world space. */
-  private cityVector(v: vec3): vec3 {
-    return this.deps.toWorld(v).sub(this.deps.toWorld(vec3.zero()));
+    const bottom = frontBottom(f, h, CARD_IN_FRONT_CM);
+    this.card.setPose(bottom, frontLookAt(f, bottom));
   }
 
   // ---- Test surface ---------------------------------------------------------------

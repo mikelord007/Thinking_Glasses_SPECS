@@ -74,6 +74,7 @@ export class ThinkingGlassesTalkToAgent {
     this.card = new ThinkingGlassesInfoCard(deps.uiRoot, "TalkCard", {
       width: CARD_W, rows: 4, buttons: 2, viewDistanceCm: 85, rowLines: 4,
       field: { placeholder: "Say or type what to tell it" },
+      citySized: false, // [front-cards] opens in front of the wearer (Main): one size for both city sizes
     });
     this.card.onClose = () => this.close();
     this.card.onFieldChanged = (text) => {

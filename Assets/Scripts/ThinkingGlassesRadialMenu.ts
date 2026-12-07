@@ -87,6 +87,8 @@ export class ThinkingGlassesRadialMenu {
   onGoLive: (() => void) | null = null;
   /** Whether the view behind an entry is showing (its label turns amber). */
   isOn: ((id: MenuEntryId) => boolean) | null = null;
+  /** [front-cards] The Session card opened (Main closes the other cards). */
+  onSessionOpened: (() => void) | null = null;
 
   private deps: RadialMenuDeps;
   private root: SceneObject;
@@ -360,8 +362,15 @@ export class ThinkingGlassesRadialMenu {
 
   // ---- Session card -----------------------------------------------------------------------
 
+  /** [front-cards] Close the Session card only (another card is opening). */
+  closeSession(): void {
+    if (this.sessionOpen) this.setSessionOpen(false);
+  }
+
   private setSessionOpen(open: boolean): void {
+    const opening = open && !this.sessionOpen; // [front-cards]
     this.sessionOpen = open;
+    if (opening && this.onSessionOpened) this.onSessionOpened(); // [front-cards] one card at a time
     if (open) {
       this.renderSession();
     } else if (this.sessionCard.isOpen()) {
