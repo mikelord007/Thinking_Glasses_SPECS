@@ -63,8 +63,8 @@ const BOARD_IMAGE_H = 12.9;
 const COLOR_W = 21;
 const COLOR_IMAGE_H = 12.9;
 const SENT_HOLD_SEC = 2.6;
-/** Bottom centre of the settings card, city-local cm: above the dock, right of the city. */
-const SETTINGS_LOCAL = new vec3(CITY_W / 2 + 9, 17, 8);
+/** Bottom centre of the settings card, city-local cm. */
+const SETTINGS_LOCAL = new vec3(-10, 14, -2); // over the left of the city: clear of the boards, the question card and the 3D plate
 
 const SOUND_MODES: { id: SoundMode; label: string }[] = [
   { id: "all", label: "All sounds" },
