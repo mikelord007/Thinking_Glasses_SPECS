@@ -662,6 +662,16 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   hasParent(): boolean {
     return this.started && this.state.getParent() !== null;
   }
+  /** Who reports the current session ("claude", "codex", "repo", "replay", ...), "" before one. */
+  getSessionProvider(): string {
+    const s = this.started ? this.state.getSession() : null;
+    return s ? s.provider : "";
+  }
+  /** Activities observed for an agent in this session (0 when none or unknown). */
+  getAgentActivityCount(agentId: string): number {
+    const agent = this.started ? this.state.getAgent(agentId) : null;
+    return agent ? agent.activitySeq : 0;
+  }
   getAgentBuilding(agentId: string): string {
     const agent = this.started ? this.state.getAgent(agentId) : null;
     return agent ? agent.building : "";

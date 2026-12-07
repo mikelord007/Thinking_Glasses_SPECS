@@ -30,7 +30,9 @@ export class TGLiveColorLoopScenario extends Scenario {
 
     main.goLiveAt(BRIDGE)
     await waitUntil(() => main.getDistrictCount() > 0 && main.hasParent(), 30000, () => `no live session from ${BRIDGE} (label: ${main.getModeLabelText()})`)
-    print(`[TG-LIVE] city: ${main.getDistrictCount()} districts, ${main.getBuildingCount()} buildings`)
+    // A --repo companion has a parent with no agent behind it: wait for the real session's first turn.
+    await waitUntil(() => ["claude", "codex"].indexOf(main.getSessionProvider()) >= 0 && main.getAgentActivityCount("parent") > 0, 90000, () => `no agent session working (provider: "${main.getSessionProvider()}")`)
+    print(`[TG-LIVE] city: ${main.getDistrictCount()} districts, ${main.getBuildingCount()} buildings, ${main.getSessionProvider()} session`)
 
     // --- The project's real page ---------------------------------------------------------------
     await interactor.pinch("DockWeb")
