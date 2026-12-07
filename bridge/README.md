@@ -77,6 +77,29 @@ session starts, about a second after any edit, and when the Lens asks (Refresh).
 Only loopback addresses are accepted. If the page cannot be loaded, the last good
 screenshot stays and the status says why. Screenshots live in `logs/preview/`.
 
+## The project's 3D output
+
+When the project exports a model, name it in the same `.thinking-glasses.json`:
+
+```json
+{ "model": "out/thing.glb" }
+```
+
+(or `{ "model": { "path": "out/thing.glb", "maxMB": 25 } }`; default limit 25 MB, at
+most 100). The Lens shows it on a pedestal to the right of the city (dock: **Model**),
+scaled to about 10 cm and turning slowly. The path must be relative and stay inside
+the project (also after following links). `.glb` is preferred; a `.gltf` is shown only
+when it is self-contained (buffers and images as `data:` URIs), otherwise the pedestal
+says to export a `.glb`.
+
+The bridge checks the file when the session starts, shortly after any agent edit
+lands, and whenever it changes on disk (it polls the file once a second, so an
+exporter that writes it outside any agent is seen too). Each new set of bytes is
+copied to `logs/model/` and becomes a new version; a broken, missing or too-large
+file leaves the last good version on the pedestal with the reason. Thinking
+Glasses never renders or captures the target project itself: the pedestal shows the
+file the project produced, and the plate says which project it came from.
+
 ## No coding agent
 
 - `node server.js --repo <path>` shows that repo's skyline straight away (only

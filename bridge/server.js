@@ -11,6 +11,7 @@
 //   node server.js --print-inventory [<path>]    print the districts of a repo and exit
 //   --preview-url http://localhost:5173/          the project's own web page, shown on the board
 //                                                (or "preview": {"url": ...} in <repo>/.thinking-glasses.json)
+//   "model": "out/thing.glb" in <repo>/.thinking-glasses.json   the project's 3D output, on the pedestal
 //   --claude-hold-stop <seconds>                  keep each finished Claude turn open that long, so an
 //                                                instruction confirmed in the Lens starts the next turn
 //
@@ -83,7 +84,7 @@ const claude = new ClaudeAdapter(city, log, {
   holdStopMs: Math.max(0, Number(opt("--claude-hold-stop", 0))) * 1000,
   onInstruction: instructionStatus,
 });
-views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), districts: () => city.districts });
+views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), modelDir: path.join(logDir, "model"), districts: () => city.districts });
 city.onReset = ({ root }) => views.attach(root, { previewUrl: opt("--preview-url", null) });
 city.onEdited = () => views.edited();
 
@@ -157,6 +158,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/preview") {
       return sendJson(res, 200, views.snapshot()[0]);
+    }
+    // Only numbered copies the bridge made itself are served: nothing in the URL becomes a path.
+    const model = req.method === "GET" && url.pathname.match(/^\/model\/(\d+)\.(glb|gltf)$/);
+    if (model) {
+      const f = views.modelPath(Number(model[1]), model[2]);
+      if (!f) return sendJson(res, 404, { error: "no such model" });
+      const type = f.ext === "glb" ? "model/gltf-binary" : "model/gltf+json";
+      res.writeHead(200, { "content-type": type, "cache-control": "no-store", "access-control-allow-origin": "*" });
+      return fs.createReadStream(f.file).pipe(res);
+    }
+    if (req.method === "GET" && url.pathname === "/model") {
+      return sendJson(res, 200, views.snapshot()[1]);
     }
     if (req.method === "GET" && url.pathname === "/poll") {
       lastPollAt = Date.now();

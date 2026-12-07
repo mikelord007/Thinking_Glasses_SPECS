@@ -2,21 +2,28 @@
 // git railway and the architecture links. They are read from the session's
 // repository, re-read when the repository changes, and re-sent to a Lens that
 // reconnects. None of it is agent state, so it lives outside City.
+const fs = require("fs");
 const path = require("path");
 const { WebPreview, readPreviewConfig, normalizeConfig } = require("./preview");
 const { readGitGraph } = require("./gitgraph");
 const { readArchitecture } = require("./architecture");
+const { ModelArtifact } = require("./artifact");
 
 const PREVIEW_AFTER_EDIT_MS = 1200; // let a dev server rebuild before the screenshot
 const VIEWS_AFTER_CHANGE_MS = 1500;
+const MODEL_AFTER_EDIT_MS = 400; // an exporter may still be writing
+const MODEL_POLL_MS = 1000; // fs.watchFile interval: also sees a file that does not exist yet
 const MAX_COMMITS = 24;
 
 class RepoViews {
   /** `districts`: () => the city's current districts (for mapping files to buildings). */
-  constructor({ emit, log, dir, districts }) {
+  constructor({ emit, log, dir, modelDir, districts }) {
     this.emit = emit;
     this.log = log;
     this.districts = districts;
+    this.model = new ModelArtifact({ log, dir: modelDir || path.join(dir, "..", "model") });
+    this.modelTimer = null;
+    this.watchedModel = null;
     this.preview = new WebPreview({ log, dir });
     this.root = null;
     this.graph = null;
@@ -37,6 +44,9 @@ class RepoViews {
     if (!config && previewUrl) config = normalizeConfig({ url: previewUrl });
     this.preview.configure(config);
     this.emit(this._previewEvent());
+    this.model.configure(this.root);
+    this._watchModel();
+    this.emit(this._modelEvent());
     if (!this.root) return;
     this.refreshViews();
     if (this.preview.isConfigured()) this.refreshPreview("session start");
@@ -44,7 +54,7 @@ class RepoViews {
 
   /** Events that rebuild the boards and graphs in a Lens that just (re)connected. */
   snapshot() {
-    const out = [this._previewEvent()];
+    const out = [this._previewEvent(), this._modelEvent()];
     if (this.graph) out.push(this.graph);
     if (this.architecture) out.push(this.architecture);
     return out;
@@ -69,7 +79,54 @@ class RepoViews {
       clearTimeout(this.previewTimer);
       this.previewTimer = setTimeout(() => this.refreshPreview("edit"), PREVIEW_AFTER_EDIT_MS);
     }
+    if (this.model.isConfigured()) {
+      clearTimeout(this.modelTimer);
+      this.modelTimer = setTimeout(() => this.refreshModel("edit"), MODEL_AFTER_EDIT_MS);
+    }
     this._scheduleViews();
+  }
+
+  /** Look at the model file again; tell the Lens only when what it shows changed. */
+  refreshModel(reason) {
+    try {
+      if (this.model.check()) {
+        const s = this.model.state();
+        this.log("model", reason || "", s.state, "v" + s.version, s.error || "");
+        this.emit(this._modelEvent());
+      }
+    } catch (err) {
+      this.log("model check failed", String(err && err.message ? err.message : err));
+    }
+  }
+
+  /** Stat-poll the configured file (works before it exists, and for writes no agent announced). */
+  _watchModel() {
+    const next = this.model.watchedPath();
+    if (next === this.watchedModel) return;
+    if (this.watchedModel) fs.unwatchFile(this.watchedModel, this._onModelFile);
+    this.watchedModel = next;
+    if (!next) return;
+    this._onModelFile = this._onModelFile || (() => {
+      clearTimeout(this.modelTimer);
+      this.modelTimer = setTimeout(() => this.refreshModel("disk"), MODEL_AFTER_EDIT_MS);
+    });
+    fs.watchFile(next, { interval: MODEL_POLL_MS, persistent: false }, this._onModelFile);
+  }
+
+  _modelEvent() {
+    const s = this.model.state();
+    return {
+      type: "model_update", configured: s.configured, state: s.state, repo: s.repo,
+      path: s.path, file: s.file, size: s.size, maxBytes: s.maxBytes,
+      // Like the preview: version/url always name the last good file; a new address per version.
+      version: s.version, url: s.version > 0 ? `/model/${s.version}.${s.ext}?t=${s.changedAt}` : "",
+      format: s.ext, servedFile: s.servedFile, changedAt: s.changedAt, error: s.error || "",
+    };
+  }
+
+  /** {file, ext} for GET /model/<version>.<ext>, or null. */
+  modelPath(version, ext) {
+    return this.model.filePath(version, ext);
   }
 
   _scheduleViews() {
@@ -131,6 +188,9 @@ class RepoViews {
   async close() {
     clearTimeout(this.previewTimer);
     clearTimeout(this.viewsTimer);
+    clearTimeout(this.modelTimer);
+    if (this.watchedModel) fs.unwatchFile(this.watchedModel, this._onModelFile);
+    this.watchedModel = null;
     await this.preview.close();
   }
 }
