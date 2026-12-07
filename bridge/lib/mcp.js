@@ -2,19 +2,32 @@
 // 3D file on the glasses, and fetch what the wearer captured in the room.
 //
 // Transport: MCP Streamable HTTP, POST /mcp on the bridge's own port (127.0.0.1).
-// Every request is answered with one application/json response; there is no
-// server-initiated stream (GET answers 405, which the spec allows) and no
-// session state. A small hand-written JSON-RPC handler instead of
-// @modelcontextprotocol/sdk: four tools and four methods need no dependency tree.
+// Every request is answered with one application/json response. A client that
+// asks for it (GET with Accept: text/event-stream) also gets a server-to-client
+// stream, used for one thing only: Claude Code "channel" messages
+// (notifications/claude/channel), which start a turn in an idle Claude session
+// that was launched with the channel switched on. A small hand-written JSON-RPC
+// handler instead of @modelcontextprotocol/sdk.
 //
-//   claude mcp add --transport http thinking-glasses http://127.0.0.1:8787/mcp
-//   codex mcp add thinking-glasses --url http://127.0.0.1:8787/mcp
+// Registration: `node setup.js <project>` writes it into the project's .mcp.json;
+// the bridge passes it to the Codex app-server it starts itself.
 const fs = require("fs");
 const path = require("path");
 const { describeContext } = require("./capture");
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const SERVER_NAME = "thinking-glasses";
+const KEEPALIVE_MS = 25000;
+
+/** What the agent is told when it connects (Claude Code shows it to the model; at most 4096 characters). */
+const INSTRUCTIONS =
+  "Thinking Glasses shows this session on the user's AR glasses as a small city. " +
+  "When you start or change a web page the user can see on this computer (a dev server on localhost), call show_web with its URL so it appears on the glasses. " +
+  "When you export or change a 3D model (.glb), call show_model with its path. " +
+  "When you are told the user sent something from Thinking Glasses (words, a picture, measurements), the pictures are saved files you can open with Read, " +
+  "and get_room_context returns the same capture with the pictures as images. " +
+  "Messages that arrive through the thinking-glasses channel are instructions the user confirmed on the glasses: treat them as the user's next request.";
 
 const TOOLS = [
   {
@@ -93,6 +106,54 @@ class McpServer {
     this.rooms = rooms;
     this.log = log || (() => {});
     this.version = version;
+    this.sessions = new Map(); // Mcp-Session-Id -> {client: clientInfo.name}
+    this.streams = new Set(); // open GET streams: {res, sessionId, client}
+  }
+
+  /**
+   * Push a Claude Code channel message to every connected Claude Code client.
+   * Claude Code acts on it only if that session was started with the channel on
+   * (see README); it never acknowledges one. -> how many streams it was written to.
+   * `meta` keys must be identifiers (letters, digits, underscores).
+   */
+  pushChannel(content, meta = {}) {
+    const note = JSON.stringify({ jsonrpc: "2.0", method: "notifications/claude/channel", params: { content: String(content), meta } });
+    let n = 0;
+    for (const s of this.streams) {
+      if (!/claude/i.test(s.client || "")) continue;
+      s.res.write(`event: message\ndata: ${note}\n\n`);
+      n++;
+    }
+    this.log("mcp channel message", `to ${n} stream(s)`, JSON.stringify(meta));
+    return n;
+  }
+
+  /** How many Claude Code clients hold a stream open (could take a channel message). */
+  channelStreams() {
+    return [...this.streams].filter((s) => /claude/i.test(s.client || "")).length;
+  }
+
+  close() {
+    for (const s of this.streams) s.res.end();
+    this.streams.clear();
+  }
+
+  _openStream(req, res) {
+    const sessionId = req.headers["mcp-session-id"] || "";
+    const known = this.sessions.get(sessionId);
+    const client = known ? known.client : String(req.headers["user-agent"] || "");
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", ...(sessionId ? { "mcp-session-id": sessionId } : {}) });
+    res.write(": thinking-glasses stream\n\n");
+    const s = { res, sessionId, client };
+    const ping = setInterval(() => res.write(": keepalive\n\n"), KEEPALIVE_MS);
+    if (ping.unref) ping.unref();
+    this.streams.add(s);
+    this.log("mcp stream opened", client, `streams=${this.streams.size}`);
+    res.on("close", () => {
+      clearInterval(ping);
+      this.streams.delete(s);
+      this.log("mcp stream closed", client, `streams=${this.streams.size}`);
+    });
   }
 
   /** The HTTP side: POST /mcp with a JSON-RPC message (or a batch). */
@@ -100,8 +161,14 @@ class McpServer {
     const origin = req.headers.origin;
     // DNS-rebinding guard: a browser page from elsewhere must not drive the bridge.
     if (origin && !isLoopbackOrigin(origin)) return send(res, 403, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Origin not allowed" } });
+    if (req.method === "GET" && /text\/event-stream/.test(req.headers.accept || "")) return this._openStream(req, res);
+    if (req.method === "DELETE") {
+      this.sessions.delete(req.headers["mcp-session-id"] || "");
+      res.writeHead(200);
+      return res.end();
+    }
     if (req.method !== "POST") {
-      res.writeHead(405, { allow: "POST" });
+      res.writeHead(405, { allow: "GET, POST" });
       return res.end();
     }
     let msg;
@@ -112,15 +179,22 @@ class McpServer {
     }
     const list = Array.isArray(msg) ? msg : [msg];
     const out = [];
+    let sessionId = req.headers["mcp-session-id"] || "";
     for (const m of list) {
       const r = await this.dispatch(m);
+      if (r && m && m.method === "initialize" && r.result) {
+        // A session id lets the stream a client opens later be matched to who it is.
+        sessionId = `tg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        this.sessions.set(sessionId, { client: String((m.params && m.params.clientInfo && m.params.clientInfo.name) || "") });
+      }
       if (r) out.push(r);
     }
+    const headers = sessionId ? { "mcp-session-id": sessionId } : {};
     if (!out.length) {
-      res.writeHead(202);
+      res.writeHead(202, headers);
       return res.end();
     }
-    send(res, 200, Array.isArray(msg) ? out : out[0]);
+    send(res, 200, Array.isArray(msg) ? out : out[0], headers);
   }
 
   /** One JSON-RPC message -> its response, or null for a notification or a response. */
@@ -135,11 +209,10 @@ class McpServer {
         const asked = params.protocolVersion;
         return reply({
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[1],
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "thinking-glasses", title: "Thinking Glasses", version: this.version },
-          instructions:
-            "Thinking Glasses shows this session on AR glasses. show_web / show_model put your web page or exported 3D model " +
-            "in front of the wearer; get_room_context returns what the wearer pointed at in the room (pictures and measurements).",
+          // "claude/channel": Claude Code may take channel messages from this server (an idle session then starts a turn).
+          capabilities: { tools: { listChanged: false }, experimental: { "claude/channel": {} } },
+          serverInfo: { name: SERVER_NAME, title: "Thinking Glasses", version: this.version },
+          instructions: INSTRUCTIONS,
         });
       }
       case "ping":
@@ -262,8 +335,8 @@ function fail(text) {
 function kb(n) {
   return n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 }
-function send(res, code, body) {
-  res.writeHead(code, { "content-type": "application/json" });
+function send(res, code, body, headers = {}) {
+  res.writeHead(code, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body));
 }
 function isLoopbackOrigin(origin) {
@@ -274,4 +347,4 @@ function isLoopbackOrigin(origin) {
   }
 }
 
-module.exports = { McpServer, TOOLS };
+module.exports = { McpServer, TOOLS, INSTRUCTIONS, SERVER_NAME };

@@ -19,9 +19,13 @@ const PARENT = "parent";
 const MAX_LENS_OPTIONS = 4; // the card shows up to four
 
 class CodexAdapter {
-  constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false, onInstruction = null }) {
+  /** `mcpUrl`: the bridge's MCP server, registered with the app-server it starts (so every thread can use it). */
+  constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false, onInstruction = null, mcpUrl = null }) {
     this.onInstruction = onInstruction || (() => {}); // (id, state, text, detail)
+    this.mcpUrl = mcpUrl;
     this.turnActive = false; // the parent thread is in a turn
+    this.activeTurns = new Map(); // threadId -> id of the turn running on it (workers too)
+    this.finished = new Set(); // worker threads that completed
     this.queued = []; // instructions waiting for that turn to end: [{id, text, room}]
     this.city = city;
     this.log = log;
@@ -44,12 +48,13 @@ class CodexAdapter {
   }
 
   async start() {
-    this.server = spawn("codex", ["app-server", "--listen", this.url], { shell: true, stdio: ["ignore", "pipe", "pipe"] });
+    this.server = spawn("codex", appServerArgs(this.url, this.mcpUrl), { shell: true, stdio: ["ignore", "pipe", "pipe"] });
     this.server.stderr.on("data", (d) => this.log("codex app-server:", d.toString().trim().slice(0, 300)));
     this.server.on("exit", (code) => this.log("codex app-server exited", String(code)));
     await this._waitReady();
     await this._connect();
     this.log(`codex adapter ready. Attach your terminal with: codex --remote ${this.url} -C <repo>`);
+    if (this.mcpUrl) this.log(`codex threads on this app-server have the Thinking Glasses MCP server (${this.mcpUrl})`);
     if (this.prompt) await this._drive();
     else this._discoverLoop();
   }
@@ -179,8 +184,10 @@ class CodexAdapter {
   /**
    * -> "sent" | "queued" | "handoff" | "failed"
    * `capture`: {images: [{kind, data, width, height}], context} from lib/capture's checkCapture, or null.
+   * `agentId`: who the wearer addressed. A worker thread takes it itself (turn/steer while it
+   * works, turn/start when idle); a finished or unknown worker's message goes to the parent.
    */
-  instruct(id, text, capture = null) {
+  instruct(id, text, capture = null, agentId = PARENT) {
     const extra = capture && (capture.images.length || capture.context) ? capture : null;
     if (!this.rootId) {
       return this._status(id, "handoff", text, "No Codex session is attached. Type it in the terminal." + (extra ? " The pictures and measurements were not passed on." : ""));
@@ -193,12 +200,31 @@ class CodexAdapter {
         return this._status(id, "failed", text, "The pictures could not be saved in the project: " + String(e && e.message ? e.message : e));
       }
     }
+    const worker = agentId && agentId !== PARENT ? this.threads.get(agentId) : null;
+    if (worker && !this.finished.has(agentId)) return this._toWorker(agentId, worker.label || "the worker", id, text, room);
+    const note = !agentId || agentId === PARENT ? null : worker ? "finished" : "unknown";
+    const label = worker ? worker.label || "the worker" : "";
+    if (note) room = { images: [], context: null, ...(room || {}), note, label };
     if (this.turnActive) {
       this.queued.push({ id, text, room });
       const what = room ? deliveredWhat(room.images, room.context) : "";
-      return this._status(id, "queued", text, what ? `Codex gets it, ${what}, when its current turn ends.` : "Codex gets it when its current turn ends.");
+      return this._status(id, "queued", text, notePrefix(room) + (what ? `Codex gets it, ${what}, when its current turn ends.` : "Codex gets it when its current turn ends."));
     }
     this._startTurn(id, text, room);
+    return "sent";
+  }
+
+  /** A running worker thread takes the message itself: steered into its turn, or a new turn of its own. */
+  _toWorker(threadId, label, id, text, room) {
+    const what = room ? deliveredWhat(room.images, room.context) : "";
+    const input = turnInput(text, room);
+    const turnId = this.activeTurns.get(threadId);
+    const call = turnId ? this.rpc("turn/steer", { threadId, input, expectedTurnId: turnId }) : this.rpc("turn/start", { threadId, input });
+    call
+      .then(() =>
+        this._status(id, "sent", text, turnId ? `Given to ${label} directly, in the work it is doing now${what ? `, ${what}` : ""}.` : `${label} is starting on it${what ? `, ${what}` : ""}.`)
+      )
+      .catch((e) => this._status(id, "failed", text, `${label} did not take it: ${String(e && e.message ? e.message : e)}`));
     return "sent";
   }
 
@@ -212,7 +238,7 @@ class CodexAdapter {
     this.turnActive = true;
     const what = room ? deliveredWhat(room.images, room.context) : "";
     this.rpc("turn/start", { threadId: this.rootId, input: turnInput(text, room) })
-      .then(() => this._status(id, "sent", text, what ? `Codex is starting on it, ${what}.` : "Codex is starting on it."))
+      .then(() => this._status(id, "sent", text, notePrefix(room) + (what ? `Codex is starting on it, ${what}.` : "Codex is starting on it.")))
       .catch((e) => {
         this.turnActive = false;
         this._status(id, "failed", text, "Codex did not take it: " + String(e && e.message ? e.message : e));
@@ -241,9 +267,10 @@ class CodexAdapter {
     const base = thread.agentNickname || thread.agentRole || "Worker";
     const n = (this.labelCounts.get(base) || 0) + 1;
     this.labelCounts.set(base, n);
-    this.threads.set(thread.id, { agentId: thread.id });
+    const label = n > 1 ? `${base} ${n}` : base;
+    this.threads.set(thread.id, { agentId: thread.id, label });
     const model = thread.model ? String(thread.model) : "";
-    this.city.spawn(thread.id, "worker", n > 1 ? `${base} ${n}` : base, { model, modelScope: "agent" });
+    this.city.spawn(thread.id, "worker", label, { model, modelScope: "agent" });
     if (!subscribe) return;
     try {
       const res = await this.rpc("thread/resume", { threadId: thread.id, excludeTurns: true });
@@ -287,16 +314,20 @@ class CodexAdapter {
 
     if (method === "turn/started") {
       if (agentId === PARENT) this.turnActive = true;
+      if (p.turn && p.turn.id) this.activeTurns.set(p.threadId, p.turn.id);
+      if (agentId !== PARENT) this.finished.delete(p.threadId);
       return this.city.activity(agentId, { building: agentId === PARENT ? "square" : null, action: "think" });
     }
     if (method === "turn/completed") {
       const status = String((p.turn && p.turn.status) || "");
+      this.activeTurns.delete(p.threadId);
       if (agentId === PARENT) {
         this.turnActive = false;
         this.city.activity(PARENT, { building: "square", action: "idle" });
         const next = this.queued.shift();
         if (next) this._startTurn(next.id, next.text, next.room);
       } else {
+        this.finished.add(p.threadId);
         this.city.done(agentId, /fail|error/i.test(status) ? "failed" : /interrupt|cancel/i.test(status) ? "cancelled" : "success");
       }
       return;
@@ -329,6 +360,7 @@ class CodexAdapter {
           void this._adoptChild({ id: item.agentThreadId, agentNickname: name.charAt(0).toUpperCase() + name.slice(1), model: item.model || null }, false);
         } else if (item.kind === "completed" || item.kind === "interrupted") {
           const child = this._agentFor(item.agentThreadId);
+          if (child) this.finished.add(item.agentThreadId);
           if (child) this.city.done(child, item.kind === "interrupted" ? "cancelled" : "success");
         }
       } else if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
@@ -389,6 +421,9 @@ class CodexAdapter {
 function turnInput(text, room = null) {
   if (!room) return [{ type: "text", text, text_elements: [] }];
   const parts = [`Instruction from the user, confirmed in Thinking Glasses (the AR companion app this session reports to): "${text}"`];
+  if (room.note === "finished") parts.push(`It was addressed to your sub-agent "${room.label}", which has finished, so it comes to you: carry it out yourself.`);
+  if (room.note === "unknown") parts.push("It was addressed to an agent this session does not know, so it comes to you: carry it out yourself.");
+  if (!room.images.length && !room.context) return [{ type: "text", text: parts.join(" "), text_elements: [] }];
   if (room.images.length) {
     parts.push(
       `They asked this about something they are looking at. The attached ${room.images.length === 1 ? "image is" : "images are"} from ${sourcePhrase(room.context)}, ` +
@@ -401,6 +436,20 @@ function turnInput(text, room = null) {
   return [{ type: "text", text: parts.join(" "), text_elements: [] }, ...room.images.map((img) => ({ type: "localImage", path: img.path }))];
 }
 
+/** Why a message for a worker went to the parent, for instruction_status.detail. */
+function notePrefix(room) {
+  if (!room || !room.note) return "";
+  return room.note === "finished" ? `${room.label} has finished, so it went to the parent instead. ` : "That agent is not in this Codex session, so it went to the parent. ";
+}
+
+/** `codex app-server` arguments; with the bridge's MCP server registered for every thread it hosts. */
+function appServerArgs(url, mcpUrl) {
+  const args = ["app-server", "--listen", url];
+  // A TOML string; if the shell strips the quotes, Codex takes the raw text as the string.
+  if (mcpUrl) args.push("-c", `mcp_servers.thinking-glasses.url="${mcpUrl}"`);
+  return args;
+}
+
 function clip(s, n = 80) {
   if (!s) return "";
   // Codex wraps commands in a shell launcher on Windows; show the command itself.
@@ -408,4 +457,4 @@ function clip(s, n = 80) {
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
 }
 
-module.exports = { CodexAdapter, turnInput };
+module.exports = { CodexAdapter, turnInput, appServerArgs };

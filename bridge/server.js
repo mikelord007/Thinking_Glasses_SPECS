@@ -13,14 +13,17 @@
 //   --preview-url http://localhost:5173/          the project's own web page, shown on the board
 //                                                (or "preview": {"url": ...} in <repo>/.thinking-glasses.json)
 //   "model": "out/thing.glb" in <repo>/.thinking-glasses.json   the project's 3D output, on the pedestal
-//   --claude-hold-stop <seconds>                  keep each finished Claude turn open that long, so an
-//                                                instruction confirmed in the Lens starts the next turn
+//   --claude-hold-stop <seconds>                  (optional) keep each finished Claude turn open that long;
+//                                                the wake-up hook (setup.js) reaches an idle session without it
+//   node setup.js <project>                       register the hooks and this MCP server in a project
 //
 // Lens transport:   ws://127.0.0.1:<port>/        (primary)
 //                   GET /poll?since=<seq>, POST /answer   (HTTP fallback)
 // Provider inputs:  POST /hook/claude             (Claude Code http hooks)
+//                   POST /hook/claude/wait        (hooks/claude-wake.js: wakes an idle Claude session)
 // Agent tools:      POST /mcp                     (MCP Streamable HTTP: show_web, show_model, clear_output,
-//                                                 get_room_context, list_room_contexts)
+//                                                 get_room_context, list_room_contexts; GET /mcp streams
+//                                                 Claude Code channel messages)
 // Debugging:        GET /health, GET /city        (current session_start snapshot)
 const http = require("http");
 const fs = require("fs");
@@ -98,15 +101,18 @@ const instructionStatus = (id, state, text, detail) => {
 let views = null;
 let codex = null;
 const city = new City(emit, log);
+let mcp = null;
 const claude = new ClaudeAdapter(city, log, {
   lensConnected: () => lensConnected(),
   holdStopMs: Math.max(0, Number(opt("--claude-hold-stop", 0))) * 1000,
   onInstruction: instructionStatus,
+  channel: (content, meta) => mcp.pushChannel(content, meta),
 });
 views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), modelDir: path.join(logDir, "model"), districts: () => city.districts });
 city.onReset = ({ root }) => views.attach(root, { previewUrl: opt("--preview-url", null) });
 city.onEdited = () => views.edited();
-const mcp = new McpServer({ views, rooms, log });
+mcp = new McpServer({ views, rooms, log });
+const MCP_URL = `http://${HOST}:${PORT}/mcp`;
 
 /**
  * A fresh instruction confirmed in the Lens goes to whichever provider owns the session.
@@ -121,9 +127,11 @@ function instruct(msg) {
   if (!capture.ok) return instructionStatus(id, "failed", text, capture.reason);
   const extra = capture.images.length || capture.context ? capture : null;
   rooms.add(id, text, extra); // also for get_room_context, whatever becomes of the instruction
-  if (city.provider === "codex" && codex) return void codex.instruct(id, text, extra);
-  if (city.provider === "claude") return void claude.instruct(id, text, extra);
-  instructionStatus(id, "handoff", text, "No coding agent is attached. Type it in your agent's terminal." + (extra ? " The pictures and measurements were not passed on." : ""));
+  // Who the wearer addressed: "parent" (or nothing) or a worker's agentId from agent_spawn.
+  const agentId = msg.agentId ? String(msg.agentId) : "parent";
+  if (city.provider === "codex" && codex) return void codex.instruct(id, text, extra, agentId);
+  if (city.provider === "claude") return void claude.instruct(id, text, extra, agentId);
+  instructionStatus(id, "handoff", text, "No coding agent is attached. Type it in your agent's terminal." + (extra ? " The pictures and measurements are kept: once an agent is attached it can fetch them with the get_room_context tool." : ""));
 }
 
 let lastPollAt = 0;
@@ -219,6 +227,13 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/mcp") {
       return await mcp.handleHttp(req, res, req.method === "POST" ? await readBody(req) : "");
     }
+    if (req.method === "POST" && url.pathname === "/hook/claude/wait") {
+      // The wake-up hook's long poll: answered when an instruction should wake the idle session.
+      const payload = JSON.parse((await readBody(req)) || "{}");
+      const out = await claude.wait(payload, (gone) => res.on("close", () => !res.writableEnded && gone()));
+      if (res.destroyed) return;
+      return sendJson(res, 200, out || { stop: true });
+    }
     if (req.method === "POST" && url.pathname === "/hook/claude") {
       const payload = JSON.parse((await readBody(req)) || "{}");
       // A held Stop whose caller hangs up (Claude exited) must not take an instruction.
@@ -260,6 +275,8 @@ wss.on("connection", (ws, req) => {
 
 server.listen(PORT, HOST, () => {
   log(`bridge listening ws://${HOST}:${PORT}/  (http fallback: GET /poll, POST /answer)`);
+  log(`MCP server running at ${MCP_URL}  (show_web, show_model, clear_output, get_room_context, list_room_contexts; Claude Code channel)`);
+  log(`set up a project once with: node ${path.join(__dirname, "setup.js")} <project path>${PORT !== 8787 ? ` --port ${PORT}` : ""}`);
   if (flag("--simulate")) runSimulation(city, log);
   const repoArg = opt("--repo", null);
   if (repoArg) startRepoCity(path.resolve(repoArg));
@@ -271,12 +288,14 @@ server.listen(PORT, HOST, () => {
       prompt: opt("--codex-prompt", null),
       cwd: opt("--codex-cwd", null),
       planMode: flag("--codex-plan"),
+      mcpUrl: MCP_URL,
     });
     codex.start().catch((e) => log("codex adapter failed to start:", String(e && e.message ? e.message : e)));
   }
   // The preview keeps a browser open, which would keep this process alive.
   const shutdown = () => {
     if (codex) codex.stop();
+    mcp.close();
     views.close().catch(() => {}).finally(() => setTimeout(() => process.exit(0), 300));
   };
   process.on("SIGINT", shutdown);

@@ -58,7 +58,9 @@ test("mcp: initialize, ping, tools/list, notifications and unknown methods", asy
   const { mcp, close } = setup({ root: null });
   const init = await mcp.dispatch({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
   assert.equal(init.result.protocolVersion, "2025-06-18");
-  assert.deepEqual(init.result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(init.result.capabilities, { tools: { listChanged: false }, experimental: { "claude/channel": {} } });
+  assert.match(init.result.instructions, /show_web/);
+  assert.ok(init.result.instructions.length < 4096);
   assert.equal(init.result.serverInfo.name, "thinking-glasses");
   const odd = await mcp.dispatch({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "1999-01-01" } });
   assert.equal(odd.result.protocolVersion, "2025-06-18");

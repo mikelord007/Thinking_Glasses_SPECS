@@ -95,13 +95,26 @@ test("claude: an instruction sent while a turn runs is delivered when that turn 
   assert.equal(await hook("Stop"), undefined);
 });
 
-test("claude: an idle session cannot be started from outside, so the instruction is handed back", async () => {
+test("claude: an idle session with nothing to wake it saves the instruction and gives it with the next prompt", async () => {
   const { statuses, adapter, hook } = setup();
   await hook("SessionStart");
-  assert.equal(adapter.instruct("i1", "Change the background"), "handoff");
-  assert.equal(statuses[0].state, "handoff");
+  assert.equal(adapter.instruct("i1", "Change the background"), "waiting");
+  assert.equal(statuses[0].state, "waiting");
   assert.equal(statuses[0].text, "Change the background");
-  assert.match(statuses[0].detail, /terminal/);
+  assert.match(statuses[0].detail, /next thing you type in Claude's terminal/);
+  const out = await hook("UserPromptSubmit", { prompt: "also fix the typo" });
+  assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+  assert.match(out.hookSpecificOutput.additionalContext, /While you were idle, the user also confirmed an instruction .*"Change the background"/);
+  assert.deepEqual(statuses.map((s) => s.state), ["waiting", "sent"]);
+  assert.match(statuses[1].detail, /with the prompt you typed/);
+  // Given once only.
+  assert.equal(await hook("UserPromptSubmit", { prompt: "next" }), undefined);
+});
+
+test("claude: no session attached is still a handoff", () => {
+  const { statuses, adapter } = setup();
+  assert.equal(adapter.instruct("i1", "Hello"), "handoff");
+  assert.match(statuses[0].detail, /No Claude session is attached/);
 });
 
 test("claude: with a held Stop, an instruction starts the next turn at once", async () => {
@@ -125,8 +138,8 @@ test("claude: a held Stop whose session hung up takes no instruction", async () 
   await new Promise((r) => setImmediate(r));
   adapter.stopHookGone(); // the Claude process exited while its Stop was held
   assert.equal(await stop, undefined);
-  assert.equal(adapter.instruct("i1", "Make it green"), "handoff");
-  assert.equal(statuses.at(-1).state, "handoff");
+  assert.equal(adapter.instruct("i1", "Make it green"), "waiting");
+  assert.equal(statuses.at(-1).state, "waiting");
 });
 
 test("claude: a held Stop lets go when its time is up", async () => {

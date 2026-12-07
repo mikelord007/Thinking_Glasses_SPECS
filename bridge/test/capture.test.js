@@ -204,14 +204,19 @@ test("claude: without a capture everything behaves as before", async () => {
   assert.equal(fs.existsSync(path.join(root, ".thinking-glasses")), false);
 });
 
-test("claude: an idle session hands back the words and stores nothing", async () => {
+test("claude: an idle session keeps the pictures and names them with the next prompt", async () => {
   const root = tmp();
   const { adapter, statuses, hook } = claudeSession(root);
   await hook({ hook_event_name: "SessionStart" });
   adapter.instruct("h1", "Like this?", checkCapture({ attachments: [att("crop")] }));
-  assert.equal(statuses.at(-1)[1], "handoff");
-  assert.match(statuses.at(-1)[3], /pictures and measurements were not passed on/);
-  assert.equal(fs.existsSync(path.join(root, ".thinking-glasses")), false);
+  assert.equal(statuses.at(-1)[1], "waiting");
+  assert.match(statuses.at(-1)[3], /with 1 picture. The pictures are saved in the project, and the agent can also fetch them with get_room_context./);
+  const crop = path.join(root, ".thinking-glasses", "captures", "h1-crop.jpg");
+  assert.ok(fs.existsSync(crop));
+  const out = await hook({ hook_event_name: "UserPromptSubmit", prompt: "hi" });
+  assert.ok(out.hookSpecificOutput.additionalContext.includes(crop));
+  assert.match(out.hookSpecificOutput.additionalContext, /open this image with the Read tool/);
+  assert.deepEqual(statuses.at(-1), ["h1", "sent", "Like this?", "Claude got it with the prompt you typed in its terminal, with 1 picture."]);
 });
 
 test("codex: pictures go to turn/start as localImage inputs next to the text", async () => {
