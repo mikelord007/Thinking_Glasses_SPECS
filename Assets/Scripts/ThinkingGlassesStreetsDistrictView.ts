@@ -1,13 +1,11 @@
 /**
- * ThinkingGlassesStreetsDistrictView - one district at overview scale in the Streets layout.
+ * ThinkingGlassesStreetsDistrictView - one district at overview scale.
  *
  * Owns: District_<id> under DistrictsRoot at CityRoot's origin (its blocks can lie
  * anywhere on the plan); ONE mesh holding the district's block pads and every file
  * building; one `Pick` pinch target per block, each as tall as that block's
  * skyline; the amber `HoverFrame` round every block; the `FocusMarker` (enabled
  * iff the district is open); the short beam that marks the file being worked on.
- *
- * Same surface as ThinkingGlassesDistrictView so the city controller can hold either.
  *
  * Expects: a parent at CityRoot's origin with unit scale, the vertex-colour
  * material, the StreetsPlan the controller keeps in step with state, and
@@ -159,7 +157,7 @@ export class ThinkingGlassesStreetsDistrictView {
     this.picks = [];
     this.hoverCount = 0;
     for (let i = 0; i < blocks.length; i++) {
-      // Every block's target is named "Pick" like the classic district's single one.
+      // Every block's target is named "Pick" (the checks pinch "Pick" under District_<id>).
       const object = makeChild(this.root, RuntimeNames.districtPick);
       const collider = object.createComponent("Physics.ColliderComponent") as ColliderComponent;
       const shape = Shape.createBoxShape();

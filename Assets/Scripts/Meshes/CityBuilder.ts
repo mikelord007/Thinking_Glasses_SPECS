@@ -1,11 +1,10 @@
 /**
  * CityBuilder - code-authored geometry for the repository city (MeshBuilder).
  *
- * Draws into MeshParts only: the ground (paving, streets with lane dashes, the
- * town square, parks on empty lots), a district pad, and lightweight file
- * buildings whose silhouette comes from ThinkingGlassesCityLayout.buildingShape.
- * A whole district is one mesh, so a city of hundreds of files stays at about
- * a dozen draw calls.
+ * Draws into MeshParts only: the pieces the city is made of - file buildings
+ * (silhouette from ThinkingGlassesStreetsLayout.streetShape), roofs, trees, the
+ * square's centrepiece, pumpkin lanterns and plot markers. StreetsBuilder lays
+ * them out.
  *
  * Colours, roof finish, trees and the square's centrepiece come from the active
  * theme (ThinkingGlassesTheme); nothing here branches on a theme's name.
@@ -15,22 +14,8 @@
  */
 
 import { LathePoint, MeshPart, Palette, RGBA, mixColor, sphereProfile } from "./MeshKit";
-import {
-  BuildingShape, CITY_D, CITY_W, LOT_COUNT, LOT_D, LOT_W, PAD_TOP, SPIRE_CM, SQUARE, STREET_W, lotCenter,
-} from "../ThinkingGlassesCityLayout";
+import { BuildingShape, PAD_TOP, SPIRE_CM } from "../ThinkingGlassesCityLayout";
 import { activeTheme } from "../ThinkingGlassesTheme";
-
-/** Pad tints, one per lot, so neighbouring districts read as different blocks. */
-const PAD_TINTS: RGBA[] = [
-  [0.8, 0.88, 1.0, 1], [0.82, 0.96, 0.9, 1], [1.0, 0.9, 0.86, 1], [0.9, 0.86, 1.0, 1], [0.84, 0.94, 1.0, 1],
-  [1.0, 0.94, 0.82, 1], [0.86, 0.98, 0.94, 1], [0.94, 0.9, 1.0, 1], [0.88, 0.92, 1.0, 1], [1.0, 0.9, 0.92, 1],
-];
-
-export function padTint(lot: number): RGBA {
-  const g = activeTheme().ground;
-  const base = PAD_TINTS[((lot % PAD_TINTS.length) + PAD_TINTS.length) % PAD_TINTS.length];
-  return g.padMixAmount > 0 ? mixColor(base, g.padMix, g.padMixAmount) : base;
-}
 
 /** Roof colour by file kind, so a district's mix of files shows in its roofs. */
 export function roofColor(name: string): RGBA {
@@ -52,46 +37,7 @@ function baseRoofColor(name: string): RGBA {
   }
 }
 
-// ---- Ground ----------------------------------------------------------------
-
-/** Paving slab (top at y = 0), lane dashes, the town square, parks on the given empty lots. */
-export function buildGround(part: MeshPart, occupied: boolean[]): void {
-  const theme = activeTheme();
-  const g = theme.ground;
-  part.box(0, -0.5, 0, CITY_W / 2, 0.5, CITY_D / 2, g.street);
-
-  // Lane dashes along the three inner cross streets and the three inner avenues.
-  const dashH = 0.012;
-  for (let r = 0; r < 2; r++) {
-    const z = -CITY_D / 2 + 0.6 + (r + 1) * LOT_D + (r + 0.5) * STREET_W;
-    for (let x = -CITY_W / 2 + 1.2; x < CITY_W / 2 - 1; x += 1.5) {
-      // The front cross street ends at the square.
-      part.box(x + 0.35, dashH, z, 0.35, dashH, 0.06, g.dash);
-    }
-  }
-  for (let c = 0; c < 3; c++) {
-    const x = -CITY_W / 2 + 0.6 + (c + 1) * LOT_W + (c + 0.5) * STREET_W;
-    for (let z = -CITY_D / 2 + 1.2; z < CITY_D / 2 - 1; z += 1.5) {
-      // The middle avenue stops where the square begins.
-      if (c === 1 && z + 0.7 > SQUARE.z - SQUARE.d / 2) continue;
-      part.box(x, dashH, z + 0.35, 0.06, dashH, 0.35, g.dash);
-    }
-  }
-
-  // Town square: a plaza with an inlay and a centrepiece.
-  part.box(SQUARE.x, 0.06, SQUARE.z, SQUARE.w / 2, 0.06, SQUARE.d / 2, g.plaza);
-  part.box(SQUARE.x, 0.13, SQUARE.z, SQUARE.w / 2 - 1.1, 0.01, SQUARE.d / 2 - 1.1, g.plazaInlay);
-  addCentrepiece(part, SQUARE.x, SQUARE.z - SQUARE.d / 2 + 1.5);
-
-  // Parks keep an empty lot from reading as a hole.
-  for (let lot = 0; lot < LOT_COUNT; lot++) {
-    if (occupied[lot]) continue;
-    const c = lotCenter(lot);
-    part.box(c.x, PAD_TOP / 2, c.z, LOT_W / 2, PAD_TOP / 2, LOT_D / 2, g.park);
-    const spots: number[][] = [[-2.3, -1.9], [1.9, -2.2], [-0.4, 0.3], [2.4, 1.6], [-2.2, 2.1]];
-    for (let i = 0; i < spots.length; i++) addTree(part, c.x + spots[i][0], c.z + spots[i][1], 0.42 + 0.08 * (i % 3));
-  }
-}
+// ---- Ground pieces ---------------------------------------------------------
 
 /** The theme's centrepiece of the town square, standing on the plaza at (x, z). */
 export function addCentrepiece(part: MeshPart, mx: number, mz: number): void {
@@ -193,19 +139,12 @@ export function addPumpkin(part: MeshPart, x: number, y: number, z: number, r: n
 
 // ---- District --------------------------------------------------------------
 
-/** The raised pad of a district, in lot-local space. */
-export function addPad(part: MeshPart, lot: number): void {
-  part.box(0, PAD_TOP / 2, 0, LOT_W / 2, PAD_TOP / 2, LOT_D / 2, padTint(lot));
-  // A slightly darker kerb line along the front edge anchors the block.
-  part.box(0, PAD_TOP + 0.005, LOT_D / 2 - 0.09, LOT_W / 2, 0.005, 0.09, activeTheme().ground.kerb);
-}
-
 /**
  * One file building at (x, z) on the pad. `glow` paints it amber (the file
  * being worked on). Returns nothing; the shape already says how tall it is.
  */
 export interface BuildingLook {
-  /** Blend the walls toward this colour (a district's hue in the Streets layout). */
+  /** Blend the walls toward this colour (the district's hue). */
   tint?: RGBA;
   tintAmount?: number;
   /** Overview detail: fewer, wider-spaced window bands. */
@@ -294,13 +233,4 @@ function addCrookedRoof(part: MeshPart, x: number, y: number, z: number, hw: num
 /** A flat amber plate marking one plot (the file being worked on). */
 export function addPlotMarker(part: MeshPart, x: number, z: number, cellW: number, cellD: number): void {
   part.box(x, PAD_TOP + 0.02, z, cellW / 2 - 0.03, 0.02, cellD / 2 - 0.03, Palette.amber);
-}
-
-/** A thin amber frame around a lot (hover / open state). */
-export function addLotFrame(part: MeshPart): void {
-  const t = 0.16, y = PAD_TOP + 0.05, hy = 0.05;
-  part.box(0, y, LOT_D / 2 - t / 2, LOT_W / 2, hy, t / 2, Palette.amberGlow);
-  part.box(0, y, -LOT_D / 2 + t / 2, LOT_W / 2, hy, t / 2, Palette.amberGlow);
-  part.box(LOT_W / 2 - t / 2, y, 0, t / 2, hy, LOT_D / 2, Palette.amberGlow);
-  part.box(-LOT_W / 2 + t / 2, y, 0, t / 2, hy, LOT_D / 2, Palette.amberGlow);
 }

@@ -96,7 +96,9 @@ export class TGEffectsAndSettingsScenario extends Scenario {
     await sleep(300)
     expect(fx.getSoundLog().length, "effect sounds stay silent in requests-only").toBe(soundsBefore)
     expect(main.getChimeVolume() > 0, "the request chime is back").toBe(true)
-    await sleep(2500)
+    // Effects run on the Lens clock (capped per frame): on a slow preview the rain lasts
+    // longer in wall time. Wait for the earlier particles to land before counting again.
+    await waitUntil(() => fx.getParticleCount() === 0, 15000, () => `earlier particles never settled (${fx.getParticleCount()})`)
 
     // --- Reduced effects: the cue without particles --------------------------------------------------
     views.applySettings({sound: "all", reducedEffects: true})

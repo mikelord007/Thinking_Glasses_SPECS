@@ -1,12 +1,11 @@
 /**
- * c15 - the Streets layout, from injected session events:
+ * c15 - the city's street plan, from injected session events:
  *  - every file has a cell; no building overlaps a road or another building;
  *  - files added to a small city fill free cells, then an open block, and no existing
  *    building moves;
  *  - the same repo laid out twice (two sessions) gives the same addresses;
  *  - a waiting worker's "?" floats above the skyline and is pickable; the two-pinch
  *    reply completes.
- * Ends back on the Classic layout (the setting persists).
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
@@ -47,8 +46,7 @@ export class TGStreetsLayoutScenario extends Scenario {
     const interactor = new TGInteractor()
     await waitForMainStarted(main)
     const send = (e: object) => main.injectEvent(JSON.stringify(e))
-    main.getViews().applySettings({sound: "mute", reducedEffects: false, theme: "classic", layout: "streets"})
-    expect(main.getLayoutId(), "layout switched").toBe("streets")
+    main.getViews().applySettings({sound: "mute", reducedEffects: false, theme: "classic"})
     const plan = () => main.getCity().getStreetsPlan()
 
     // --- A small repo -----------------------------------------------------------------------
@@ -62,7 +60,7 @@ export class TGStreetsLayoutScenario extends Scenario {
     start("leaf-streets-1")
     send({type: "agent_spawn", agentId: "parent", role: "parent", label: "Parent", seq: 0})
     await sleep(300)
-    expect(!!plan(), "a Streets plan exists").toBe(true)
+    expect(plan().getDensity() > 0, "the plan laid the districts out").toBe(true)
 
     const all: {district: string; file: File}[] = []
     for (const d of small) for (const f of d.files) all.push({district: d.id, file: f})
@@ -138,7 +136,7 @@ export class TGStreetsLayoutScenario extends Scenario {
     const roof = main.getFileRoofWorld(target.district, target.file.path)
     const stand = main.getAgentWorldPosition("w1")
     expect(stand.distance(roof) < 0.3, `worker at ${fmt(stand)} stands on its roof ${fmt(roof)}`).toBe(true)
-    send({type: "input_request", requestId: "leaf-s1", agentId: "w1", question: "Streets or Classic?", options: ["Streets", "Classic"], replyChannel: "lens", seq: 0})
+    send({type: "input_request", requestId: "leaf-s1", agentId: "w1", question: "Widen the avenue?", options: ["Widen it", "Leave it"], replyChannel: "lens", seq: 0})
     await waitUntil(() => main.isBubbleVisible("w1"), 3000, () => "question bubble never appeared")
     const cityY = findSceneObjectByName("CityRoot").getTransform().getWorldPosition().y
     const bubbleY = bubbleObject("w1").getTransform().getWorldPosition().y
@@ -151,23 +149,18 @@ export class TGStreetsLayoutScenario extends Scenario {
     const focus = findSceneObjectByName("FocusRoot")
     let fileObjects = 0
     for (let i = 0; i < focus.getChildrenCount(); i++) if (focus.getChild(i).name.indexOf("FocusFile_") === 0) fileObjects++
-    expect(fileObjects, "selectable buildings in the Streets neighbourhood").toBe(17)
+    expect(fileObjects, "selectable buildings in the neighbourhood").toBe(17)
 
     // --- Two pinches: bubble, then answer ------------------------------------------------------------
     await interactor.pinch("Bubble_w1")
     await waitUntil(() => main.isCardOpen(), 2000, () => "card did not open on bubble pinch")
-    expect(main.getCardQuestionText(), "card question").toBe("Streets or Classic?")
+    expect(main.getCardQuestionText(), "card question").toBe("Widen the avenue?")
     await interactor.pinch("AnswerButton0")
-    send({type: "input_ack", requestId: "leaf-s1", answer: "Streets", seq: 0})
+    send({type: "input_ack", requestId: "leaf-s1", answer: "Widen it", seq: 0})
     await waitUntil(() => main.getCardStatusText() !== "", 2000, () => "no status after the acknowledgement")
     send({type: "resume", requestId: "leaf-s1", agentId: "w1", seq: 0})
     await waitUntil(() => !main.isHandRaised("w1"), 3000, () => "hand still raised after resume")
 
-    // --- Switch back: the same city in Classic ----------------------------------------------------------
-    main.getViews().applySettings({layout: "classic"})
-    await sleep(300)
-    expect(main.getLayoutId(), "back on Classic").toBe("classic")
-    expect(!!main.getCity().getStreetsPlan(), "no Streets plan in Classic").toBe(false)
     expect(main.getBuildingCount(), "every building is still there").toBe(all.length)
     print("[TG-LEAF] c15 " + main.getFrameStats())
   }

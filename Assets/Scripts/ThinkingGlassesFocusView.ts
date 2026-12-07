@@ -7,8 +7,8 @@
  * file can be pointed at and pinched.
  *
  * Expects: show(district) / hide() from the city controller, which also calls
- * update(dt). Buildings use the same plot grid and shapes as the overview, so
- * the neighbourhood is the district, only larger.
+ * update(dt). Buildings use the same cells and shapes as the overview, so the
+ * neighbourhood is the district, only larger.
  *
  * Must not: hold domain state, create text (hover and selection are reported
  * upward and shown by the labels module), or exist while hidden.
@@ -16,9 +16,9 @@
 
 import { Interactable } from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable";
 import { MeshPart, makeChild } from "./Meshes/MeshKit";
-import { addBuilding, addLotFrame, addPad, addPlotMarker, roofColor } from "./Meshes/CityBuilder";
+import { addBuilding, addPlotMarker, roofColor } from "./Meshes/CityBuilder";
 import { DistrictState, FileState } from "./ThinkingGlassesCityState";
-import { BuildingShape, FOCUS, PAD_TOP, PlotRect, buildingShape, plotRect } from "./ThinkingGlassesCityLayout";
+import { BuildingShape, FOCUS, PAD_TOP, PlotRect } from "./ThinkingGlassesCityLayout";
 import { StreetsPlan, cellRectAround, streetShape } from "./ThinkingGlassesStreetsLayout";
 import { addDistrictFrame, addDistrictPads, districtHue } from "./Meshes/StreetsBuilder";
 import { RuntimeNames, focusFileName } from "./ThinkingGlassesSceneContracts";
@@ -26,7 +26,7 @@ import { RuntimeNames, focusFileName } from "./ThinkingGlassesSceneContracts";
 const HOVER_SCALE = 1.12;
 const POP_SPEED = 14;
 const RISE_SEC = 0.28;
-/** Streets: the enlarged district is scaled to about the size of a classic lot. */
+/** The enlarged district is fitted into about this footprint (cm, before FOCUS.scale). */
 const STREETS_FIT_W = 8.5;
 const STREETS_FIT_D = 8.0;
 const STREETS_FIT_MAX = 1.5;
@@ -59,20 +59,21 @@ export class ThinkingGlassesFocusView {
   private selected: string = "";
   private rise: number = 1;
   private pending: { d: DistrictState; selectedPath: string } | null = null;
-  /** Streets layout: where the district's files stand (null = classic plot grid). */
-  private streets: StreetsPlan | null = null;
-  /** Streets: city-local centre of the shown district and its fit scale. */
+  /** Where the district's files stand (kept in step with state by the city controller). */
+  private streets: StreetsPlan;
+  /** City-local centre of the shown district and its fit scale. */
   private centerX: number = 0;
   private centerZ: number = 0;
   private fit: number = 1;
 
-  constructor(cityRoot: SceneObject, material: Material) {
+  constructor(cityRoot: SceneObject, material: Material, plan: StreetsPlan) {
     this.cityRoot = cityRoot;
     this.material = material;
+    this.streets = plan;
   }
 
-  /** Lay buildings out by the Streets plan (null: the classic plot grid). Closes what is open. */
-  setStreets(plan: StreetsPlan | null): void {
+  /** A new plan (a new session). Closes what is open. */
+  setStreets(plan: StreetsPlan): void {
     if (plan === this.streets) return;
     this.hide();
     this.streets = plan;
@@ -133,12 +134,10 @@ export class ThinkingGlassesFocusView {
     tr.setLocalRotation(yaw.multiply(pitch));
     this.root = root;
     this.fit = 1;
-    if (this.streets) {
-      const b = this.streets.getBounds(d.id);
-      this.centerX = b ? (b.x0 + b.x1) / 2 : 0;
-      this.centerZ = b ? (b.z0 + b.z1) / 2 : 0;
-      if (b) this.fit = Math.min(STREETS_FIT_MAX, STREETS_FIT_W / (b.x1 - b.x0), STREETS_FIT_D / (b.z1 - b.z0));
-    }
+    const b = this.streets.getBounds(d.id);
+    this.centerX = b ? (b.x0 + b.x1) / 2 : 0;
+    this.centerZ = b ? (b.z0 + b.z1) / 2 : 0;
+    if (b) this.fit = Math.min(STREETS_FIT_MAX, STREETS_FIT_W / (b.x1 - b.x0), STREETS_FIT_D / (b.z1 - b.z0));
     this.rise = sameDistrict ? 1 : 0;
     this.applyRise();
 
@@ -149,10 +148,8 @@ export class ThinkingGlassesFocusView {
   private structureKey(d: DistrictState): string {
     let key = d.id + "|" + d.side;
     for (let i = 0; i < d.files.length; i++) key += "|" + d.files[i].path + ":" + d.files[i].plot + ":" + d.files[i].tier;
-    if (this.streets) {
-      key += "|S" + this.streets.getBlocks(d.id).join(",");
-      for (let i = 0; i < d.files.length; i++) key += "|" + this.streets.getAddress(d.id, d.files[i].path) + ":" + d.files[i].lines;
-    }
+    key += "|S" + this.streets.getBlocks(d.id).join(",");
+    for (let i = 0; i < d.files.length; i++) key += "|" + this.streets.getAddress(d.id, d.files[i].path) + ":" + d.files[i].lines;
     return key;
   }
 
@@ -162,13 +159,8 @@ export class ThinkingGlassesFocusView {
     if (this.platform && !isNull(this.platform)) this.platform.destroy();
     this.platform = makeChild(this.root, RuntimeNames.focusPlatform);
     const part = new MeshPart();
-    if (this.streets) {
-      addDistrictPads(part, this.streets, d.id, districtHue(d.lot), this.centerX, this.centerZ);
-      addDistrictFrame(part, this.streets, d.id, this.centerX, this.centerZ);
-    } else {
-      addPad(part, d.lot);
-      addLotFrame(part);
-    }
+    addDistrictPads(part, this.streets, d.id, districtHue(d.lot), this.centerX, this.centerZ);
+    addDistrictFrame(part, this.streets, d.id, this.centerX, this.centerZ);
     for (let i = 0; i < d.files.length; i++) {
       const f = d.files[i];
       if (f.path !== d.activeFile && f.path !== this.selected) continue;
@@ -187,8 +179,7 @@ export class ThinkingGlassesFocusView {
     const mesh = makeChild(entry.object, RuntimeNames.districtMesh);
     const part = new MeshPart();
     const glow = entry.path === d.activeFile || entry.path === this.selected;
-    if (this.streets) addBuilding(part, 0, 0, shape, roofColor(entry.name), glow, { tint: districtHue(d.lot), tintAmount: 0.38 });
-    else addBuilding(part, 0, 0, shape, roofColor(entry.name), glow);
+    addBuilding(part, 0, 0, shape, roofColor(entry.name), glow, { tint: districtHue(d.lot), tintAmount: 0.38 });
     part.attachTo(mesh, this.material);
     mesh.getTransform().setLocalPosition(new vec3(0, entry.meshY, 0));
     entry.mesh = mesh;
@@ -288,15 +279,14 @@ export class ThinkingGlassesFocusView {
     this.files.push(entry);
   }
 
-  /** Platform-local rect of a file: its classic plot, or its Streets cell around the district's centre. */
-  private rectFor(d: DistrictState, path: string, plot: number): PlotRect | null {
-    if (!this.streets) return plotRect(d.side, plot);
+  /** Platform-local rect of a file: its cell around the district's centre. */
+  private rectFor(d: DistrictState, path: string, _plot: number): PlotRect | null {
     const cell = this.streets.getCell(d.id, path);
     return cell ? cellRectAround(cell, this.centerX, this.centerZ) : null;
   }
 
   private shapeFor(path: string, tier: number, lines: number, rect: PlotRect): BuildingShape {
-    return this.streets ? streetShape(path, tier, lines, rect.cellW, rect.cellD) : buildingShape(path, tier, rect);
+    return streetShape(path, tier, lines, rect.cellW, rect.cellD);
   }
 
   private setHovered(entry: FocusFile, hovered: boolean): void {

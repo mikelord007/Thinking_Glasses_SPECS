@@ -24,8 +24,6 @@ import {TGShowAgentScenario} from "./TGShowAgentScenario"
 import {ShowAgentReviewShowcase} from "./TGShowAgentReviewShowcase"
 import {TGLayoutShowcaseScenario} from "./TGLayoutShowcaseScenario"
 import {TGStreetsLayoutScenario} from "./TGStreetsLayoutScenario"
-import {TGUseStreetsLayout} from "./TGUseStreetsLayout"
-import {TGUseClassicLayout} from "./TGUseClassicLayout"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -55,7 +53,5 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "show-theme", typename: TGThemeShowcaseScenario.getTypeName()},
     {id: "show-agent-review", typename: ShowAgentReviewShowcase.getTypeName()},
     {id: "show-layout", typename: TGLayoutShowcaseScenario.getTypeName()},
-    {id: "use-layout-streets", typename: TGUseStreetsLayout.getTypeName()},
-    {id: "use-layout-classic", typename: TGUseClassicLayout.getTypeName()},
   ]
 }

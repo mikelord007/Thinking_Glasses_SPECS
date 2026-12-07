@@ -1,7 +1,7 @@
 /**
- * ThinkingGlassesStreetsLayout - the "Streets" city plan, in CityRoot-local centimeters.
+ * ThinkingGlassesStreetsLayout - the city plan, in CityRoot-local centimeters.
  *
- * Owns: the fixed street network of the Streets layout (a green verge and a ring
+ * Owns: the fixed street network (a green verge and a ring
  * road at the edge, a wide main avenue running back from the town square, a
  * planted cross boulevard, narrower side streets), the 22 city blocks between
  * them, and the StreetsPlan that decides which blocks each district gets, where
@@ -15,8 +15,8 @@
  *    building ever moves; a removed file frees its cell;
  *  - the same districts and files in the same order give the same addresses.
  *
- * Same footprint as the classic grid (CITY_W x CITY_D, +Z toward the viewer) and
- * the same town square spot for the parent.
+ * Footprint CITY_W x CITY_D, +Z toward the viewer; the parent stands on the town
+ * square at the front.
  *
  * Expects: nothing (plain TypeScript, no @input, pure math).
  * Must not: read or write the scene, or know about meshes.
@@ -136,8 +136,13 @@ export function streetRoads(): StreetRect[] {
   return roads;
 }
 
-/** City-local (x, z) of the parent: the same spot as in the classic layout. */
+/** City-local (x, z) of the parent, on the town square. */
 export const STREETS_PARENT = { x: 0, z: STREETS_SQUARE.z + 0.3 };
+
+/** Where the parent stands (y = 0). */
+export function parentSpotLocal(): vec3 {
+  return new vec3(STREETS_PARENT.x, 0, STREETS_PARENT.z);
+}
 
 /** Worker spots on the square, relative to its centre. */
 const SQUARE_SPOTS: number[][] = [

@@ -24,7 +24,7 @@ import {
   toCityLocal,
   waitFiguresSettled,
 } from "./ThinkingGlassesLeafHelpers"
-import {LOT_D, LOT_W, lotCenter, parentSpotLocal} from "../Scripts/ThinkingGlassesCityLayout"
+import {STREET_BLOCKS, parentSpotLocal} from "../Scripts/ThinkingGlassesStreetsLayout"
 
 const BUILDING_NAMES = ["Web", "API", "Tests"]
 
@@ -53,12 +53,24 @@ export class TGReadCityScenario extends Scenario {
     expect(figs.length, "Figure_* objects under FiguresRoot").toBe(4)
     expect(figs.filter((f) => f.name === "Figure_" + AGENTS.parent).length, "exactly one parent figure").toBe(1)
 
-    // A worker stands on the roof of the file it works on, inside its own district's block.
+    // A worker stands on the roof of the file it works on: on one of its own district's
+    // blocks, and on that file's building.
+    const plan = main.getCity().getStreetsPlan()
     const workerAtOwnBuilding = (i: number): string => {
       const local = toCityLocal(main.getAgentWorldPosition(WORKERS[i]))
-      const own = lotCenter(main.getDistrictLot(BUILDINGS[i]))
-      if (Math.abs(local.x - own.x) > LOT_W / 2 + 0.5 || Math.abs(local.z - own.z) > LOT_D / 2 + 2.5) {
-        return `${WORKERS[i]} at ${fmt(local)} is outside its district block at (${own.x.toFixed(2)}, ${own.z.toFixed(2)})`
+      const blocks = plan.getBlocks(BUILDINGS[i])
+      if (blocks.length === 0) return `${BUILDINGS[i]} has no blocks`
+      const onOwnBlock = blocks.some((b) => {
+        const r = STREET_BLOCKS[b]
+        return Math.abs(local.x - r.x) <= r.w / 2 + 0.1 && Math.abs(local.z - r.z) <= r.d / 2 + 0.1
+      })
+      if (!onOwnBlock) return `${WORKERS[i]} at ${fmt(local)} is not on a block of ${BUILDINGS[i]} (${blocks.join(",")})`
+      const others = BUILDINGS.filter((id) => id !== BUILDINGS[i])
+      for (const other of others) {
+        if (plan.getBlocks(other).some((b) => {
+          const r = STREET_BLOCKS[b]
+          return Math.abs(local.x - r.x) <= r.w / 2 && Math.abs(local.z - r.z) <= r.d / 2
+        })) return `${WORKERS[i]} at ${fmt(local)} stands on ${other}'s land`
       }
       return ""
     }
@@ -114,8 +126,10 @@ export class TGReadCityScenario extends Scenario {
         const ids = [AGENTS.parent, ...WORKERS]
         for (let i = 0; i < ids.length; i++) {
           const fw = figureObject(ids[i]).getTransform().getWorldPosition()
-          // The parent stays put; a worker may walk to another roof inside its own block as the replay goes on.
-          expect(fw.distance(figureWorld[i]) < (i === 0 ? 0.5 : LOT_W), `Figure_${ids[i]} moved ${fmt(figureWorld[i])} -> ${fmt(fw)} at ${fmt(p)}`).toBe(true)
+          // The parent stays put; a worker may walk to another roof of its own district as the replay goes on.
+          const b = i === 0 ? null : plan.getBounds(BUILDINGS[i - 1])
+          const reach = b ? Math.hypot(b.x1 - b.x0, b.z1 - b.z0) : 0.5
+          expect(fw.distance(figureWorld[i]) < reach, `Figure_${ids[i]} moved ${fmt(figureWorld[i])} -> ${fmt(fw)} at ${fmt(p)}`).toBe(true)
         }
       }
     } finally {

@@ -1,20 +1,17 @@
 /**
  * Not a check: stages one city for a layout screenshot and leaves it on screen.
  * Each run shows the next stage (stored between runs):
- *   0 large-classic   this repo over the companion on 127.0.0.1:8799, Classic layout
- *   1 large-streets   the same city in the Streets layout
- *   2 large-nolabels  Streets, district name plates hidden
- *   3 small-classic   the waitlist Replay, Classic, once the API worker asks its question
- *   4 small-streets   the same in Streets
- *   5 worker-waiting  this repo in Streets with a worker on a roof in the busiest district, asking
- * Stages 0-2 and 5 need: node server.js --port 8799 --repo <this repo>.
- * The layout setting persists: pick Classic in Settings (or run c15) to go back.
+ *   0 large           this repo over the companion on 127.0.0.1:8799
+ *   1 large-nolabels  the same, district name plates hidden
+ *   2 small           the waitlist Replay, once the API worker asks its question
+ *   3 worker-waiting  this repo with a worker on a roof in the busiest district, asking
+ * Stages 0, 1 and 3 need: node server.js --port 8799 --repo <this repo>.
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {findSceneObjectByName, sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
 import {TGInteractor, getMain, startReplay, waitFiguresSettled, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
 
-const STAGES = ["large-classic", "large-streets", "large-nolabels", "small-classic", "small-streets", "worker-waiting"]
+const STAGES = ["large", "large-nolabels", "small", "worker-waiting"]
 const STAGE_KEY = "tg.layoutShowStage"
 const BRIDGE = "127.0.0.1:8799"
 
@@ -32,8 +29,7 @@ export class TGLayoutShowcaseScenario extends Scenario {
     const index = store.has(STAGE_KEY) ? store.getInt(STAGE_KEY) % STAGES.length : 0
     store.putInt(STAGE_KEY, index + 1)
     const stage = STAGES[index]
-    const streets = stage !== "large-classic" && stage !== "small-classic"
-    views.applySettings({sound: "mute", reducedEffects: false, theme: "classic", layout: streets ? "streets" : "classic"})
+    views.applySettings({sound: "mute", reducedEffects: false, theme: "classic"})
     print("[TG-LEAF] layout showcase stage " + stage)
 
     if (stage.indexOf("small") === 0) {
@@ -53,7 +49,7 @@ export class TGLayoutShowcaseScenario extends Scenario {
         let most = -1
         const ids = ["assets-scripts", "assets-leaftests", "bridge-lib", "bridge-test"]
         for (const id of ids) {
-          const n = plan ? plan.getBlocks(id).length : 0
+          const n = plan.getBlocks(id).length
           if (n > most) {
             most = n
             best = id
@@ -63,7 +59,7 @@ export class TGLayoutShowcaseScenario extends Scenario {
         send({type: "agent_spawn", agentId: "w-layout", role: "worker", label: "Layout worker", seq: 0})
         send({type: "agent_activity", agentId: "w-layout", building: best, action: "edit", path: path, file: path.split("/").pop(), seq: 0})
         await waitFiguresSettled(main, ["w-layout"], 10000)
-        send({type: "input_request", requestId: "q-layout", agentId: "w-layout", question: "Keep the classic lots as the default?", options: ["Keep Classic", "Use Streets"], replyChannel: "lens", seq: 0})
+        send({type: "input_request", requestId: "q-layout", agentId: "w-layout", question: "Widen the main avenue?", options: ["Widen it", "Leave it"], replyChannel: "lens", seq: 0})
         await waitUntil(() => main.isBubbleVisible("w-layout"), 3000, () => "no bubble")
         await sleep(1000)
       }

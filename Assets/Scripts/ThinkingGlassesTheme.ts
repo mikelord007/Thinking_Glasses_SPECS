@@ -15,7 +15,7 @@
 
 import { Palette, RGBA } from "./Meshes/MeshKit";
 import type { SoundName } from "./ThinkingGlassesEffects";
-import { CITY_D, CITY_W, LOT_D, LOT_W, SQUARE, STREET_W } from "./ThinkingGlassesCityLayout";
+import { streetsLanternSpots } from "./ThinkingGlassesStreetsLayout";
 
 export type ThemeId = "classic" | "christmas" | "halloween";
 
@@ -38,7 +38,7 @@ export interface ThemeGround {
   park: RGBA;
   tree: RGBA;
   trunk: RGBA;
-  /** District pads: the classic per-lot tint blended toward `padMix` by `padMixAmount`. */
+  /** District pads: each district's hue blended toward `padMix` by `padMixAmount`. */
   padMix: RGBA;
   padMixAmount: number;
 }
@@ -76,10 +76,6 @@ export interface ThemeDef {
   /** Played once when the theme is chosen (only with sound set to "all"). */
   sound: SoundName | null;
 }
-
-// Street crossings (city-local): x of the three avenues, z of the two inner cross streets.
-const AVENUE_X = [0, 1, 2].map((c) => -CITY_W / 2 + 0.6 + (c + 1) * LOT_W + (c + 0.5) * STREET_W);
-const CROSS_Z = [0, 1].map((r) => -CITY_D / 2 + 0.6 + (r + 1) * LOT_D + (r + 0.5) * STREET_W);
 
 const CLASSIC: ThemeDef = {
   id: "classic",
@@ -173,17 +169,8 @@ const HALLOWEEN: ThemeDef = {
   workerFigure: "spectre",
   decor: {
     snowflakes: 0,
-    lanterns: [
-      // Corners of the town square, then two street crossings and the front corners.
-      [SQUARE.x - SQUARE.w / 2 + 0.7, SQUARE.z + SQUARE.d / 2 - 0.7],
-      [SQUARE.x + SQUARE.w / 2 - 0.7, SQUARE.z + SQUARE.d / 2 - 0.7],
-      [SQUARE.x - SQUARE.w / 2 + 0.7, SQUARE.z - SQUARE.d / 2 + 0.9],
-      [SQUARE.x + SQUARE.w / 2 - 0.7, SQUARE.z - SQUARE.d / 2 + 0.9],
-      [AVENUE_X[0], CROSS_Z[0]],
-      [AVENUE_X[2], CROSS_Z[0]],
-      [-CITY_W / 2 + 0.6, CITY_D / 2 - 0.6],
-      [CITY_W / 2 - 0.6, CITY_D / 2 - 0.6],
-    ],
+    // Corners of the town square, two crossings on the avenue, the front corners.
+    lanterns: streetsLanternSpots(),
     trees: "bare",
     centrepiece: "pumpkin",
   },

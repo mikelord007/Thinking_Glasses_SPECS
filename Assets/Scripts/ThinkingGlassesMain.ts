@@ -32,7 +32,7 @@ import { ThinkingGlassesBubbleController } from "./ThinkingGlassesBubbleControll
 import { ThinkingGlassesAttentionController } from "./ThinkingGlassesAttentionController";
 import { ThinkingGlassesReplayFeed } from "./ThinkingGlassesReplayFeed";
 import { ThinkingGlassesLiveFeed } from "./ThinkingGlassesLiveFeed";
-import { FOCUS_TAG_LOCAL, LayoutId } from "./ThinkingGlassesCityLayout";
+import { FOCUS_TAG_LOCAL } from "./ThinkingGlassesCityLayout";
 import { ModeLabels } from "./ThinkingGlassesSceneContracts";
 
 const requestChime = requireAsset("../GeneratedSFX/RequestChime.wav") as AudioTrackAsset;
@@ -384,16 +384,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     const changed = settings.theme !== this.appliedThemeId;
     this.appliedThemeId = settings.theme;
     this.city.setTheme(settings.theme, settings.reducedEffects);
-    // Layout: districts, ground and figures move to the chosen plan; everything that
-    // stands relative to them (plates, links, commit pins) follows.
-    if (settings.layout !== this.city.getLayout()) {
-      this.city.setLayout(settings.layout);
-      this.lastTagKey = "";
-      this.refreshLabels();
-      this.views.cityChanged();
-      this.syncBubbleAnchors();
-      this.refreshDetail();
-    }
     // Its sound plays once when it is chosen (not for the stored theme at start).
     const sound = themeDef(settings.theme).sound;
     if (changed && !first && sound) this.views.getEffects().playSound(sound);
@@ -789,21 +779,13 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   getAgentCardRows(): string[] {
     return this.started && this.agentCard.isOpen() ? this.agentCard.getRowTexts() : [];
   }
-  /** "classic" or "streets" ("" before start). */
-  getLayoutId(): string {
-    return this.started ? this.city.getLayout() : "";
-  }
-  /** The city view (layout plan, roofs, labels) for layout checks. */
+  /** The city view (plan, roofs, labels) for layout checks. */
   getCity(): ThinkingGlassesCityController {
     return this.city;
   }
   /** Hide the district name plates (for looking at the city without reading). */
   setLabelsHidden(hidden: boolean): void {
     if (this.started) this.labels.setDistrictLabelsHidden(hidden);
-  }
-  /** Switch the layout as the Settings card would (stored for the next session). */
-  setLayout(id: LayoutId): void {
-    if (this.started) this.views.applySettings({ layout: id });
   }
   /** Feed one protocol event (JSON text) through the same path as Replay and Live. */
   injectEvent(json: string): void {
