@@ -25,6 +25,7 @@ import { ThinkingGlassesActivityChips } from "./ThinkingGlassesActivityChips";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { activityPhrase, agentCardContent } from "./ThinkingGlassesAgentText";
 import { Settings, ThinkingGlassesSideViews } from "./ThinkingGlassesSideViews";
+import { themeDef } from "./ThinkingGlassesTheme";
 import { CityEffect, DistrictState, FileState, RequestState, ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
 import { ThinkingGlassesBubbleController } from "./ThinkingGlassesBubbleController";
@@ -112,6 +113,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private agentCard!: ThinkingGlassesInfoCard;
   private lastAgentCardKey: string = "";
   private views!: ThinkingGlassesSideViews;
+  private appliedThemeId: string = "";
 
   private started: boolean = false;
   private startPending: boolean = false;
@@ -377,6 +379,14 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   /** Sound and effect preferences. A pending question stays visible whatever they are. */
   private applySettings(settings: Settings): void {
     this.attention.chimeVolume = settings.sound === "mute" ? 0 : this.chimeVolume;
+    // Theme: the city rebuilds its look in place; state, bubbles and cards are untouched.
+    const first = this.appliedThemeId === "";
+    const changed = settings.theme !== this.appliedThemeId;
+    this.appliedThemeId = settings.theme;
+    this.city.setTheme(settings.theme, settings.reducedEffects);
+    // Its sound plays once when it is chosen (not for the stored theme at start).
+    const sound = themeDef(settings.theme).sound;
+    if (changed && !first && sound) this.views.getEffects().playSound(sound);
   }
 
   private applyEffects(effects: CityEffect[]): void {
@@ -724,6 +734,21 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   /** Volume the request chime plays at right now (0 while muted). */
   getChimeVolume(): number {
     return this.started ? this.attention.chimeVolume : 0;
+  }
+  /** The theme the city is drawn in ("" before start). */
+  getThemeId(): string {
+    return this.started ? this.city.getThemeId() : "";
+  }
+  /** The figure look an agent shows (e.g. "santa", "reindeer"), "" when it has no figure. */
+  getFigureVariant(agentId: string): string {
+    return this.started ? this.city.getFigureVariant(agentId) : "";
+  }
+  /** Falling snowflakes over the city right now (0 under reduced effects). */
+  getSnowflakeCount(): number {
+    return this.started ? this.city.getSnowflakeCount() : 0;
+  }
+  getLanternCount(): number {
+    return this.started ? this.city.getLanternCount() : 0;
   }
   /** The boards, graphs, effects and settings beside the city. */
   getViews(): ThinkingGlassesSideViews {

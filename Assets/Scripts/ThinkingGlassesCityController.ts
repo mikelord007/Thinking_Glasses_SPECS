@@ -26,6 +26,9 @@ import {
 import { MeshPart, makeChild } from "./Meshes/MeshKit";
 import { buildGround } from "./Meshes/CityBuilder";
 import { RuntimeNames, SceneNames } from "./ThinkingGlassesSceneContracts";
+import { FigureVariant, ThemeDef, ThemeId, activeTheme, setActiveTheme } from "./ThinkingGlassesTheme";
+import { ThinkingGlassesThemeDecor } from "./ThinkingGlassesThemeDecor";
+import { AgentRole } from "./ThinkingGlassesProtocol";
 
 export interface CityRefs {
   cityRoot: SceneObject;
@@ -58,10 +61,13 @@ export class ThinkingGlassesCityController {
   private figures: { [agentId: string]: ThinkingGlassesFigureView } = {};
   private figureOrder: string[] = [];
   private allocator: SlotAllocator = new SlotAllocator();
+  private decor: ThinkingGlassesThemeDecor;
+  private reducedEffects: boolean = false;
 
   constructor(refs: CityRefs, state: ThinkingGlassesCityState) {
     this.refs = refs;
     this.state = state;
+    this.decor = new ThinkingGlassesThemeDecor(refs.cityRoot, refs.material);
 
     // The generated slab carries a printed three-plot layout; the city now
     // draws its own ground, so the slab is switched off (it stays in the scene).
@@ -132,7 +138,68 @@ export class ThinkingGlassesCityController {
     this.syncFocus();
   }
 
+  // ---------------------------------------------------------------- theme
+
+  /**
+   * Switch the city's look in place: ground, every district mesh, the open
+   * neighbourhood, every figure's rig and the decor are rebuilt from the theme
+   * definition. Layout, agents, their spots, actions and raised hands are
+   * untouched (nothing here reads or writes CityState).
+   */
+  setTheme(id: ThemeId, reducedEffects: boolean): void {
+    const changed = activeTheme().id !== id;
+    const theme = setActiveTheme(id);
+    this.reducedEffects = reducedEffects;
+    this.decor.setTheme(theme, reducedEffects);
+    if (!changed) return;
+
+    this.groundKey = "";
+    this.syncGround();
+    const districts = this.state.getDistricts();
+    for (let i = 0; i < districts.length; i++) {
+      const view = this.views[districts[i].id];
+      if (view) view.setDistrict(districts[i], false);
+    }
+    const openId = this.state.getOpenDistrictId();
+    const open = openId ? this.state.getDistrict(openId) : null;
+    if (open) this.focus.rebuildLook(open);
+    for (let i = 0; i < this.figureOrder.length; i++) {
+      const figure = this.figures[this.figureOrder[i]];
+      if (figure && !isNull(figure.root)) figure.setVariant(this.variantFor(figure.role, theme));
+    }
+  }
+
+  /** Reduced effects changed: only the decor cares (no falling snow). */
+  setReducedEffects(reduced: boolean): void {
+    if (reduced === this.reducedEffects) return;
+    this.reducedEffects = reduced;
+    this.decor.setTheme(activeTheme(), reduced);
+  }
+
+  getThemeId(): ThemeId {
+    return activeTheme().id;
+  }
+
+  /** The figure look an agent shows right now, "" when it has no figure. */
+  getFigureVariant(agentId: string): string {
+    const figure = this.getFigure(agentId);
+    return figure && !isNull(figure.root) ? figure.getVariant() : "";
+  }
+
+  getSnowflakeCount(): number {
+    return this.decor.getSnowflakeCount();
+  }
+
+  getLanternCount(): number {
+    return this.decor.getLanternCount();
+  }
+
+  private variantFor(role: AgentRole, theme: ThemeDef): FigureVariant {
+    return role === "parent" ? theme.parentFigure : theme.workerFigure;
+  }
+
   update(dt: number): void {
+    this.decor.update(dt);
     for (const id in this.views) this.views[id].update(dt);
     this.focus.update(dt);
     for (let i = 0; i < this.figureOrder.length; i++) {
@@ -371,7 +438,9 @@ export class ThinkingGlassesCityController {
         print(LOG + "figuresRoot is missing; cannot show agent " + agentId);
         return;
       }
-      figure = new ThinkingGlassesFigureView(this.refs.figuresRoot, agent.agentId, agent.role, this.refs.material);
+      figure = new ThinkingGlassesFigureView(
+        this.refs.figuresRoot, agent.agentId, agent.role, this.refs.material, this.variantFor(agent.role, activeTheme())
+      );
       this.figures[agentId] = figure;
       this.figureOrder.push(agentId);
       created = true;

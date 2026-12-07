@@ -29,7 +29,7 @@ import { MeshPart, Palette, RGBA, makeChild, sphereProfile, torusProfile, rounde
 export type ExitOutcome = "success" | "failed" | "cancelled";
 export type SoundMode = "all" | "requests" | "mute";
 
-type SoundName = "ArrowShot" | "PortalOpen" | "WorkerFizzle" | "PushZap" | "PullRain" | "Bells";
+export type SoundName ="ArrowShot" | "PortalOpen" | "WorkerFizzle" | "PushZap" | "PullRain" | "Bells";
 
 const SFX: { [name: string]: AudioTrackAsset } = {
   ArrowShot: requireAsset("../GeneratedSFX/ArrowShot.wav") as AudioTrackAsset,

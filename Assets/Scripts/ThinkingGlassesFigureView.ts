@@ -20,7 +20,8 @@ import { Interactable } from "InteractionKit.lspkg/Components/Interaction/Intera
 
 import { AgentAction, AgentRole } from "./ThinkingGlassesProtocol";
 import { RuntimeNames, figureName } from "./ThinkingGlassesSceneContracts";
-import { FigureRig, buildParentAgent, buildWorkerFigure } from "./Meshes/FigureBuilder";
+import { FigureRig, buildFigureVariant } from "./Meshes/FigureBuilder";
+import { FigureVariant } from "./ThinkingGlassesTheme";
 import { MeshPart, Palette, makeChild, roundedCylinderProfile } from "./Meshes/MeshKit";
 
 const MOVE_SEC = 0.6;
@@ -42,8 +43,11 @@ export class ThinkingGlassesFigureView {
   onHover: ((hovered: boolean) => void) | null = null;
 
   private rig: FigureRig;
+  private material: Material;
+  private variant: FigureVariant;
   private handMarker: SceneObject;
   private outline: SceneObject;
+  private pick: SceneObject;
 
   private handRaised: boolean = false;
   private outlined: boolean = false;
@@ -72,12 +76,14 @@ export class ThinkingGlassesFigureView {
   private haloAngle: number = 0;
   private haloSpeed: number = 0;
 
-  constructor(parent: SceneObject, agentId: string, role: AgentRole, material: Material) {
+  constructor(parent: SceneObject, agentId: string, role: AgentRole, material: Material, variant: FigureVariant) {
     this.agentId = agentId;
     this.role = role;
+    this.material = material;
+    this.variant = variant;
 
     this.root = makeChild(parent, figureName(agentId));
-    this.rig = role === "parent" ? buildParentAgent(this.root, material) : buildWorkerFigure(this.root, material);
+    this.rig = buildFigureVariant(this.root, material, variant);
 
     this.handMarker = makeChild(this.root, RuntimeNames.handRaisedMarker);
     this.handMarker.enabled = false;
@@ -85,7 +91,7 @@ export class ThinkingGlassesFigureView {
     this.outline = makeChild(this.root, RuntimeNames.outline);
     this.buildOutline(material);
     this.outline.enabled = false;
-    this.buildPick();
+    this.pick = this.buildPick();
 
     // Offset the phase per figure so a row of workers does not move in lockstep.
     let seed = 0;
@@ -127,6 +133,31 @@ export class ThinkingGlassesFigureView {
 
   getTopY(): number {
     return this.rig.topY;
+  }
+
+  // ---- Look ------------------------------------------------------------------
+
+  /**
+   * Swap the figure's look (a theme change) in place: the rig, its outline and
+   * its pick box are rebuilt; the root, its position, the raised hand, the
+   * current action and the pose all carry over.
+   */
+  setVariant(variant: FigureVariant): void {
+    if (this.destroyed || isNull(this.root) || variant === this.variant) return;
+    this.variant = variant;
+    if (!isNull(this.rig.root)) this.rig.root.destroy();
+    this.rig = buildFigureVariant(this.root, this.material, variant);
+    if (!isNull(this.outline)) this.outline.destroy();
+    this.outline = makeChild(this.root, RuntimeNames.outline);
+    this.buildOutline(this.material);
+    this.outline.enabled = this.outlined;
+    if (!isNull(this.pick)) this.pick.destroy();
+    this.pick = this.buildPick();
+    this.applyPose();
+  }
+
+  getVariant(): FigureVariant {
+    return this.variant;
   }
 
   // ---- State ---------------------------------------------------------------
@@ -251,7 +282,7 @@ export class ThinkingGlassesFigureView {
 
   // ---- Private ---------------------------------------------------------------
 
-  private buildPick(): void {
+  private buildPick(): SceneObject {
     const rig = this.rig;
     // A box shape is centred on its object; the rig stands on its origin, so the
     // pick box sits on a child raised to the middle of the body.
@@ -271,6 +302,7 @@ export class ThinkingGlassesFigureView {
     interactable.onHoverExit.add(() => {
       if (!this.destroyed && this.onHover) this.onHover(false);
     });
+    return pick;
   }
 
   private applyPose(): void {

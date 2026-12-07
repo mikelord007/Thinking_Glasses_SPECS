@@ -89,6 +89,13 @@ export class ThinkingGlassesFocusView {
     this.build(d, selectedPath);
   }
 
+  /** The theme changed: rebuild the open neighbourhood's meshes in place (no rise animation). */
+  rebuildLook(d: DistrictState): void {
+    if (!this.isOpen() || this.districtId !== d.id) return;
+    this.pending = null;
+    this.build(d, this.selected);
+  }
+
   private build(d: DistrictState, selectedPath: string): void {
     const key = this.structureKey(d);
     const sameDistrict = this.isOpen() && this.districtId === d.id;
