@@ -16,7 +16,8 @@
  *    the wearer. The floor is the virtual room's floor (DeskRoot stands on it)
  *    unless WorldQuery reports a level surface well below the eye while the
  *    wearer looks down at it; with neither, FALLBACK_EYE_HEIGHT_CM below the eye.
- *    The virtual desk stand-in is hidden in Enlarged (the map replaces the table).
+ *    With the virtual desk (it stays visible): beyond the desk on the far side
+ *    from the seat, near edge BEYOND_DESK_GAP_CM past the desk's far edge.
  *  - Grabbing the bar moves the city (both sizes; Enlarged can also be turned
  *    about Y with two hands or a direct grab, or a quarter-step with the turn
  *    tab). The new pose is kept per size for the session; resetPosition() puts
@@ -36,7 +37,7 @@ import { InteractableManipulation, RotationAxis } from "InteractionKit.lspkg/Com
 import { MeshPart, Palette, RGBA, makeChild, roundedCylinderProfile } from "./Meshes/MeshKit";
 import { CitySize } from "./ThinkingGlassesStreetsLayout";
 import {
-  FALLBACK_EYE_HEIGHT_CM, SizeProfile, floorCentre, floorYaw, remapCompactXZ, sizeProfile, uiHeightWorld,
+  BEYOND_DESK_GAP_CM, FALLBACK_EYE_HEIGHT_CM, SizeProfile, floorCentre, floorYaw, remapCompactXZ, sizeProfile, uiHeightWorld,
 } from "./ThinkingGlassesCitySize";
 
 export const PlacementNames = {
@@ -60,7 +61,7 @@ export interface PlacementDeps {
   cityRoot: SceneObject;
   camera: SceneObject;
   material: Material;
-  /** The virtual desk stand-in: its y is the virtual room's floor; hidden in Enlarged. */
+  /** The virtual desk stand-in: its y is the virtual room's floor; Enlarged stands beyond it. */
   deskRoot: SceneObject | null;
   /** CityRoot-local footprint of the city as laid out now. */
   getFootprint: () => { w: number; d: number };
@@ -252,8 +253,6 @@ export class ThinkingGlassesCityPlacement {
     t.setWorldScale(this.size === "compact" ? this.deskScale : new vec3(p.worldScale, p.worldScale, p.worldScale));
     t.setWorldRotation(pose.rot);
     t.setWorldPosition(pose.pos);
-    // The map replaces the table: the virtual desk stand-in only shows with the desk city.
-    if (this.deps.deskRoot && !isNull(this.deps.deskRoot)) this.deps.deskRoot.enabled = this.size === "compact";
     if (this.manipulation && !isNull(this.manipulation)) this.manipulation.setCanRotate(p.canTurn);
     this.afterPoseChange();
   }
@@ -273,8 +272,44 @@ export class ThinkingGlassesCityPlacement {
     const p = sizeProfile("enlarged");
     const depth = this.deps.getFootprint().d * p.worldScale;
     const floorY = this.floorY !== null ? this.floorY : this.virtualFloorY();
+    // With the virtual desk: beyond it, on the far side from the seat, near edge
+    // BEYOND_DESK_GAP_CM past the desk's far edge, still facing the seat.
+    const desk = this.deskFarEdge(eye);
+    if (desk) {
+      const c = floorCentre({ x: eye.x, z: eye.z }, desk.dir, depth, floorY, desk.far + BEYOND_DESK_GAP_CM);
+      return { pos: new vec3(c.x, c.y, c.z), rot: quat.angleAxis(floorYaw(desk.dir), vec3.up()) };
+    }
     const c = floorCentre({ x: eye.x, z: eye.z }, { x: fx, z: fz }, depth, floorY);
     return { pos: new vec3(c.x, c.y, c.z), rot: quat.angleAxis(floorYaw({ x: fx, z: fz }), vec3.up()) };
+  }
+
+  /**
+   * Horizontal direction from the eye to the virtual desk's centre, and how far
+   * along it the desk (and laptop) reach, from DeskRoot's mesh bounds; null without them.
+   */
+  private deskFarEdge(eye: vec3): { dir: { x: number; z: number }; far: number } | null {
+    const root = this.deps.deskRoot;
+    if (!root || isNull(root) || !root.enabled) return null;
+    const visuals: BaseMeshVisual[] = [];
+    collectMeshVisuals(root, visuals);
+    let min: vec3 | null = null, max: vec3 | null = null;
+    for (let i = 0; i < visuals.length; i++) {
+      const a = visuals[i].worldAabbMin(), b = visuals[i].worldAabbMax();
+      if (b.x - a.x <= 0 && b.z - a.z <= 0) continue;
+      min = min ? new vec3(Math.min(min.x, a.x), Math.min(min.y, a.y), Math.min(min.z, a.z)) : a;
+      max = max ? new vec3(Math.max(max.x, b.x), Math.max(max.y, b.y), Math.max(max.z, b.z)) : b;
+    }
+    if (!min || !max) return null;
+    const cx = (min.x + max.x) / 2 - eye.x, cz = (min.z + max.z) / 2 - eye.z;
+    const len = Math.hypot(cx, cz);
+    if (len < 1) return null;
+    const dir = { x: cx / len, z: cz / len };
+    let far = 0;
+    const xs = [min.x, max.x], zs = [min.z, max.z];
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+      far = Math.max(far, (xs[i] - eye.x) * dir.x + (zs[j] - eye.z) * dir.z);
+    }
+    return { dir: dir, far: far };
   }
 
   /** The virtual room's floor (DeskRoot stands on it), else a standing eye height below the camera. */
@@ -480,6 +515,13 @@ export function findRootObject(name: string): SceneObject | null {
     if (o && !isNull(o) && o.name === name) return o;
   }
   return null;
+}
+
+function collectMeshVisuals(o: SceneObject, out: BaseMeshVisual[]): void {
+  if (!o.enabled) return;
+  const vs = o.getComponents("Component.RenderMeshVisual") as RenderMeshVisual[];
+  for (let i = 0; i < vs.length; i++) if (vs[i].enabled) out.push(vs[i]);
+  for (let i = 0; i < o.getChildrenCount(); i++) collectMeshVisuals(o.getChild(i), out);
 }
 
 /** A rounded grab bar centred on the origin: body, a lighter grip strip and two end caps. */

@@ -94,6 +94,8 @@ export function uiHeightWorld(yCompact: number, p: SizeProfile): number {
 
 /** Enlarged: the near edge of the map lies this far in front of the wearer (horizontal, cm). */
 export const FLOOR_NEAR_EDGE_CM = 45;
+/** Enlarged with the virtual desk: the map's near edge lies this far past the desk's far edge (cm). */
+export const BEYOND_DESK_GAP_CM = 175;
 /**
  * Enlarged, when no floor was found: the floor is taken to be this far below the
  * eye (a standing adult). In the Preview the virtual room's floor is used instead
@@ -106,11 +108,11 @@ export const FALLBACK_EYE_HEIGHT_CM = 150;
  * forward direction (unit x, z) and the map's world depth: straight ahead of the
  * wearer, near edge FLOOR_NEAR_EDGE_CM away, at floor height `floorY`.
  */
-export function floorCentre(eye: { x: number; z: number }, forwardXZ: { x: number; z: number }, worldDepthCm: number, floorY: number): { x: number; y: number; z: number } {
+export function floorCentre(eye: { x: number; z: number }, forwardXZ: { x: number; z: number }, worldDepthCm: number, floorY: number, nearEdgeCm: number = FLOOR_NEAR_EDGE_CM): { x: number; y: number; z: number } {
   const len = Math.hypot(forwardXZ.x, forwardXZ.z);
   const fx = len > 1e-6 ? forwardXZ.x / len : 0;
   const fz = len > 1e-6 ? forwardXZ.z / len : -1;
-  const ahead = FLOOR_NEAR_EDGE_CM + worldDepthCm / 2;
+  const ahead = nearEdgeCm + worldDepthCm / 2;
   return { x: eye.x + fx * ahead, y: floorY, z: eye.z + fz * ahead };
 }
 
