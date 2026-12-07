@@ -14,7 +14,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 
 const roomFixture = requireAsset("../Textures/RoomFixture.png") as Texture
 
@@ -46,7 +46,7 @@ export class TGColorFromRoomScenario extends Scenario {
     send({type: "agent_spawn", agentId: "parent", role: "parent", label: "Parent", seq: 0})
 
     // --- Open the card: a frozen picture, nothing marked yet ---------------------------------
-    await interactor.pinch("DockShowAgent")
+    await pinchMenu(interactor, "show")
     await waitUntil(() => show.isPictureReady(), 5000, () => `no picture (rows: ${show.getRows().join(" | ")})`)
     expect(show.getCard().hasImage(), "the card shows the picture").toBe(true)
     expect(show.getMarkedHex(), "nothing marked yet").toBe("")

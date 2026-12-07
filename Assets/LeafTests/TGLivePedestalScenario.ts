@@ -10,7 +10,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 import {MODEL_FIT_CM} from "../Scripts/ThinkingGlassesPedestal"
 
 const BRIDGE = "127.0.0.1:8799"
@@ -27,7 +27,7 @@ export class TGLivePedestalScenario extends Scenario {
     main.goLiveAt(BRIDGE)
     await waitUntil(() => main.getDistrictCount() > 0 && main.hasParent(), 30000, () => `no live session from ${BRIDGE} (label: ${main.getModeLabelText()})`)
 
-    await interactor.pinch("DockModel")
+    await pinchMenu(interactor, "model")
     await waitUntil(() => pedestal.getShownVersion() >= 1 || pedestal.getPlateRows().join(" ").indexOf("did not load") >= 0, 30000, () => `the model never arrived (${pedestal.getPlateRows().join(" | ")})`)
     const rows = pedestal.getPlateRows()
     print(`[TG-LIVE] pedestal: ${pedestal.getPlateTitle()} | ${rows.join(" | ")}`)

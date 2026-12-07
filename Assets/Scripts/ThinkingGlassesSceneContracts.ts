@@ -19,7 +19,6 @@ export const SceneNames = {
   figuresRoot: "FiguresRoot",
   bubblesRoot: "BubblesRoot",
   bubbleTemplate: "BubbleTemplate",
-  modeBarRoot: "ModeBarRoot",
   questionCardRoot: "QuestionCardRoot",
   interiorTagRoot: "InteriorTagRoot",
   buildingLabelPrefix: "BuildingLabel", // BuildingLabel0..2

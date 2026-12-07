@@ -13,7 +13,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, fmt, getMain, toCityLocal, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, fmt, getMain, toCityLocal, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 import {CITY_W} from "../Scripts/ThinkingGlassesCityLayout"
 import {MODEL_FIT_CM} from "../Scripts/ThinkingGlassesPedestal"
 
@@ -41,7 +41,7 @@ export class TGPedestalScenario extends Scenario {
     send({type: "agent_spawn", agentId: "parent", role: "parent", label: "Parent", seq: 0})
 
     // --- Open it: nothing known yet -------------------------------------------------------------
-    await interactor.pinch("DockModel")
+    await pinchMenu(interactor, "model")
     await waitUntil(() => pedestal.getPlateRows().length > 0, 3000, () => "pedestal plate did not open")
     expect(views.isViewOn("model"), "dock shows the 3D view as on").toBe(true)
     expect(row(0), `nothing known (rows: ${rows()})`).toBe("No 3D output yet")

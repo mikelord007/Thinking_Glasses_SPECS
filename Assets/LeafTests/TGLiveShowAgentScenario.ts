@@ -12,7 +12,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 
 const BRIDGE = "127.0.0.1:8799"
 const WORDS = "What do you see inside the box I marked, and what colour is it? Write one sentence into room-answer.txt"
@@ -37,7 +37,7 @@ export class TGLiveShowAgentScenario extends Scenario {
     print(`[TG-LIVE] claude session working: ${main.getDistrictCount()} districts, ${main.getBuildingCount()} buildings`)
 
     // --- The real simulated-room frame, a box, the words -----------------------------------------
-    await interactor.pinch("DockShowAgent")
+    await pinchMenu(interactor, "show")
     await waitUntil(() => show.isPictureReady(), 5000, () => `no picture (rows: ${show.getRows().join(" | ")})`)
     expect(show.isPictureFromCamera(), "the Preview's camera gave the picture").toBe(true)
     show.setBoxSize("M")

@@ -9,7 +9,6 @@
     - !<own> 06b93aa0-1212-403d-a7a7-a50119ae334e
     - !<own> 00b925bf-2ddf-4ae7-b784-fe5c9aa52220
     - !<own> 6c677dca-47ad-48a4-8de0-34f02042dd45
-    - !<own> 9965e53c-3ffe-429d-b222-288913cdd1bb
     - !<own> 011256cd-e456-4f5c-8c1c-54b7751dbac5
     - !<own> b58567f9-72e3-4066-a7a2-0717152b3f63
     - !<own> ab50c5a0-13d5-4367-b87d-be22a2d87686
@@ -927,22 +926,6 @@
     - !<own> 264571d0-f879-411b-8deb-ff6d9921317f
   Components:
     []
-- !<ScriptComponent/3ad1a91a-c6c2-4297-9160-bd27cf03342d>
-  PrefabRemaps:
-    []
-  Name: ThinkingGlassesModeBarUI
-  Enabled: true
-  ScriptAsset: !<reference> 76554757-a3b0-4996-a7d8-5a2ab9b52bf8
-  ScriptInputsDefault:
-    {}
-  ScriptTypesDefault:
-    {}
-  ScriptInputs:
-    "":
-      {}
-  ScriptTypes:
-    "":
-      {}
 - !<SceneObject/3b4f5057-b516-4d3b-9c8d-14c81af2f505>
   PrefabRemaps:
     []
@@ -1976,21 +1959,6 @@
     - !<own> a4de4ce7-f468-4966-8a06-e29eea60c023
   Components:
     []
-- !<SceneObject/9965e53c-3ffe-429d-b222-288913cdd1bb>
-  PrefabRemaps:
-    []
-  Name: ModeBarRoot
-  Enabled: true
-  Layers: 1
-  LocalTransform: !<TransformEntity>
-    Position: {x: 39.000000, y: -42.500000, z: -53.000000}
-    Rotation: {x: -35.000000, y: 0.000000, z: 0.000000}
-    Scale: {x: 1.000000, y: 1.000000, z: 1.000000}
-    HasSegmentScaleCompensation: false
-  Children:
-    []
-  Components:
-    - !<own> 3ad1a91a-c6c2-4297-9160-bd27cf03342d
 - !<SceneObject/9c3a7929-faa9-4369-a85c-c75a6ab4eee7>
   PrefabRemaps:
     []
@@ -2719,10 +2687,9 @@
   ScriptInputs:
     "":
       debugColliders: false
-      modeBar: !<MappingBased.AssignableType_1> 3ad1a91a-c6c2-4297-9160-bd27cf03342d
-      questionCard: !<MappingBased.AssignableType_2> 6bf19eb5-dde6-4e5d-b7f2-6cc9f7f3e15c
-      labels: !<MappingBased.AssignableType_3> 5d466572-e163-4736-a221-76c4e1586d1c
-      offscreenArrow: !<MappingBased.AssignableType_4> 1517537c-64c2-4f4c-bf83-59e2ffc4fe73
+      questionCard: !<MappingBased.AssignableType_1> 6bf19eb5-dde6-4e5d-b7f2-6cc9f7f3e15c
+      labels: !<MappingBased.AssignableType_2> 5d466572-e163-4736-a221-76c4e1586d1c
+      offscreenArrow: !<MappingBased.AssignableType_3> 1517537c-64c2-4f4c-bf83-59e2ffc4fe73
       cityRoot: !<reference.SceneObject> 6c677dca-47ad-48a4-8de0-34f02042dd45
       townSquare: !<reference.SceneObject> 39510296-23b6-4661-8344-4960f95df047
       figuresRoot: !<reference.SceneObject> c5344006-31ec-42a6-9a30-7dee4b3bdd7e

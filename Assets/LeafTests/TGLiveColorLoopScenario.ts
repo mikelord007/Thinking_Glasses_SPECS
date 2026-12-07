@@ -12,7 +12,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 import {sameColor} from "../Scripts/ThinkingGlassesColorSampler"
 
 const BRIDGE = "127.0.0.1:8799"
@@ -35,7 +35,7 @@ export class TGLiveColorLoopScenario extends Scenario {
     print(`[TG-LIVE] city: ${main.getDistrictCount()} districts, ${main.getBuildingCount()} buildings, ${main.getSessionProvider()} session`)
 
     // --- The project's real page ---------------------------------------------------------------
-    await interactor.pinch("DockWeb")
+    await pinchMenu(interactor, "web")
     await waitUntil(() => views.getBoardVersion() >= 1, 30000, () => `the page's screenshot never arrived (${views.getBoardStatus()})`)
     const before = views.getPreviewBackground()
     const firstVersion = views.getBoardVersion()

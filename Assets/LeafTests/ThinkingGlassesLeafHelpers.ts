@@ -101,6 +101,23 @@ export class TGInteractor extends DefaultLeafInteractor {
 
   /** Pinch the enabled Interactable on the object named `name` (optionally under parent `parentName`). */
   async pinch(name: string, parentName?: string): Promise<void> {
+    await this.trigger(this.find(name, parentName))
+    await sleep(200)
+  }
+
+  /** Point at (hover, no pinch) the enabled Interactable named `name`. */
+  async pointAt(name: string): Promise<void> {
+    await this.enterHover(this.find(name))
+    await sleep(150)
+  }
+
+  /** Stop pointing at whatever is hovered. */
+  async stopPointing(): Promise<void> {
+    await this.exitHover()
+    await sleep(150)
+  }
+
+  private find(name: string, parentName?: string): Interactable {
     const matches = findInteractables(
       (so: SceneObject) => {
         if (so.name !== name) return undefined
@@ -117,8 +134,7 @@ export class TGInteractor extends DefaultLeafInteractor {
     if (matches.length === 0) {
       throw new Error(`pinch: no enabled Interactable named "${name}"${parentName ? ` under "${parentName}"` : ""}`)
     }
-    await this.trigger(matches[0])
-    await sleep(200)
+    return matches[0]
   }
 }
 
@@ -126,11 +142,44 @@ export async function waitForMainStarted(main: ThinkingGlassesMain): Promise<voi
   await waitUntil(() => main.getModeLabelText() !== "", 10000, () => "ThinkingGlassesMain never initialised")
 }
 
-/** Pinch Start Replay and wait until the three workers and the parent exist. */
+/** Menu entry object names (MenuWeb, MenuShowAgent, ...) by view. */
+export const MENU_ENTRY: {[id: string]: string} = {
+  web: "MenuWeb",
+  show: "MenuShowAgent",
+  git: "MenuGit",
+  model: "MenuModel",
+  architecture: "MenuArchitecture",
+  settings: "MenuSettings",
+  session: "MenuSession",
+}
+
+/** Through the head-locked menu: pinch the launcher, then the entry (the wheel collapses after it). */
+export async function pinchMenu(interactor: TGInteractor, id: string): Promise<void> {
+  const menu = getMain().getMenu()
+  if (!menu.isOpen()) {
+    if (menu.isSessionOpen()) await interactor.pinch("MenuLauncher")
+    await interactor.pinch("MenuLauncher")
+  }
+  await waitUntil(() => menu.isOpen(), 2000, () => "the menu did not open")
+  await interactor.pinch(MENU_ENTRY[id])
+}
+
+/** Session card buttons (SessionCardButton0 = Start Replay, 1 = Go Live), reached through the menu. */
+export async function pinchSession(interactor: TGInteractor, which: "replay" | "live"): Promise<number> {
+  const menu = getMain().getMenu()
+  if (!menu.isSessionOpen()) await pinchMenu(interactor, "session")
+  await waitUntil(() => menu.getSessionCard().isOpen(), 2000, () => "the Session card did not open")
+  await interactor.pinch(which === "replay" ? "SessionCardButton0" : "SessionCardButton1")
+  const t0 = getTime()
+  // Close the menu again so it is not in the way of what the scenario looks at next.
+  await interactor.pinch("MenuLauncher")
+  return t0
+}
+
+/** Start Replay (launcher, Session, Start Replay) and wait until the three workers and the parent exist. */
 export async function startReplay(interactor: TGInteractor, main: ThinkingGlassesMain): Promise<number> {
   await waitForMainStarted(main)
-  await interactor.pinch("StartReplayButton")
-  const t0 = getTime()
+  const t0 = await pinchSession(interactor, "replay")
   await waitUntil(
     () => main.hasParent() && main.getWorkerCount() === 3,
     10000,

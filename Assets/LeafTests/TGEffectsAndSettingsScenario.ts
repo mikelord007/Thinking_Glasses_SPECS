@@ -11,7 +11,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, getMain, waitFiguresSettled, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, getMain, waitFiguresSettled, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 
 @component
 export class TGEffectsAndSettingsScenario extends Scenario {
@@ -111,7 +111,7 @@ export class TGEffectsAndSettingsScenario extends Scenario {
 
     // --- The Settings card ------------------------------------------------------------------------------
     views.applySettings({sound: "all", reducedEffects: false})
-    await interactor.pinch("DockSettings")
+    await pinchMenu(interactor, "settings")
     await waitUntil(() => views.getSettingsRows().length === 3, 2000, () => "settings card did not open")
     expect(views.getSettingsRows()[0], "sound row").toBe("Sound: All sounds")
     await interactor.pinch("SettingsCardButton0")

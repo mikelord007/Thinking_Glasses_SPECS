@@ -6,7 +6,7 @@
  * CityState; the effects are then pushed to the city view, the bubbles, the
  * attention cues and the UI modules. Also exposes the LEAF test getters.
  *
- * Expects: the four UI modules, the authored city objects, the camera, the
+ * Expects: the three UI modules, the authored city objects, the camera, the
  * city's AudioComponent and the vertex-colour material, all wired by bootstrap.
  *
  * Must not: build geometry, open sockets, or hold domain state of its own.
@@ -16,7 +16,6 @@
  * path and the LEAF getters live together so the test surface is one class.
  */
 
-import { ThinkingGlassesModeBarUI } from "./ThinkingGlassesModeBarUI";
 import { ThinkingGlassesQuestionCardUI } from "./ThinkingGlassesQuestionCardUI";
 import { ThinkingGlassesLabelsUI } from "./ThinkingGlassesLabelsUI";
 import { ThinkingGlassesOffscreenArrowUI } from "./ThinkingGlassesOffscreenArrowUI";
@@ -24,7 +23,8 @@ import { FeedEvent, FeedStatus, SessionFeed, SideEvent, isSideEvent, parseEvent 
 import { ThinkingGlassesActivityChips } from "./ThinkingGlassesActivityChips";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { activityPhrase, agentCardContent } from "./ThinkingGlassesAgentText";
-import { Settings, ThinkingGlassesSideViews } from "./ThinkingGlassesSideViews";
+import { Settings, SideViewId, ThinkingGlassesSideViews } from "./ThinkingGlassesSideViews";
+import { ThinkingGlassesRadialMenu } from "./ThinkingGlassesRadialMenu";
 import { themeDef } from "./ThinkingGlassesTheme";
 import { CityEffect, DistrictState, FileState, RequestState, ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
@@ -47,8 +47,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   debugColliders: boolean = false;
 
   // ---- UI modules (ui step) ----
-  @input
-  modeBar!: ThinkingGlassesModeBarUI;
   @input
   questionCard!: ThinkingGlassesQuestionCardUI;
   @input
@@ -113,6 +111,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private agentCard!: ThinkingGlassesInfoCard;
   private lastAgentCardKey: string = "";
   private views!: ThinkingGlassesSideViews;
+  private menu!: ThinkingGlassesRadialMenu;
   private appliedThemeId: string = "";
 
   private started: boolean = false;
@@ -146,7 +145,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
   private findMissingInputs(): string[] {
     const refs: { [name: string]: any } = {
-      modeBar: this.modeBar, questionCard: this.questionCard, labels: this.labels,
+      questionCard: this.questionCard, labels: this.labels,
       offscreenArrow: this.offscreenArrow, cityRoot: this.cityRoot,
       townSquare: this.townSquare, figuresRoot: this.figuresRoot, bubblesRoot: this.bubblesRoot,
       bubbleTemplate: this.bubbleTemplate, camera: this.camera, chimeAudio: this.chimeAudio,
@@ -192,7 +191,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.views = new ThinkingGlassesSideViews({
       uiRoot: uiRoot,
       cityRoot: this.cityRoot,
-      modeBarRoot: this.modeBar.getSceneObject(),
       camera: this.camera.getSceneObject(),
       material: this.vertexColorMaterial,
       city: this.city,
@@ -202,6 +200,13 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     });
     this.views.onSettingsChanged = (settings) => this.applySettings(settings);
     this.applySettings(this.views.getSettings());
+
+    // The head-locked menu: opens the views beside the city and holds the session controls.
+    this.menu = new ThinkingGlassesRadialMenu({ parent: uiRoot, camera: this.camera.getSceneObject() });
+    this.menu.onSelect = (id) => this.views.toggle(id as SideViewId);
+    this.menu.isOn = (id) => id !== "session" && this.views.isViewOn(id as SideViewId);
+    this.menu.onStartReplay = () => this.startReplay();
+    this.menu.onGoLive = () => this.goLive();
 
     // Pinches and hovers on the city.
     const toggleDistrict = (districtId: string) => {
@@ -229,8 +234,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     };
 
     // UI events.
-    this.modeBar.onStartReplay.add(() => this.startReplay());
-    this.modeBar.onGoLive.add(() => this.goLive());
     this.questionCard.onAnswer.add((e) => this.onAnswerChosen(e.requestId, e.answer));
     this.questionCard.onClose.add(() => this.applyEffects(this.state.closeCard()));
 
@@ -239,8 +242,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.questionCard.hide();
     this.labels.hideInteriorTag();
     this.offscreenArrow.hide();
-    this.modeBar.setActiveMode("replay");
-    this.modeBar.setModeLabel(ModeLabels.replay);
+    this.setSession(ModeLabels.replay);
     this.refreshLabels();
 
     if (this.debugColliders) this.setColliderDebugAll(this.cityRoot, true);
@@ -264,6 +266,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.chips.update(dt, this.cameraPosition());
     this.attention.update(dt);
     this.views.update(dt);
+    this.menu.update(dt);
 
     if (this.sentTimer > 0) {
       this.sentTimer -= dt;
@@ -325,8 +328,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     if (!this.started) return;
     this.resetCity();
     this.mode = "replay";
-    this.modeBar.setActiveMode("replay");
-    this.modeBar.setModeLabel(ModeLabels.replay);
+    this.setSession(ModeLabels.replay);
     this.refreshLabels();
     this.attachFeed(new ThinkingGlassesReplayFeed({
       requestDelaySec: this.replayRequestDelaySec,
@@ -339,8 +341,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     if (!this.started) return;
     this.resetCity();
     this.mode = "live";
-    this.modeBar.setActiveMode("live");
-    this.modeBar.setModeLabel(ModeLabels.liveConnecting);
+    this.setSession(ModeLabels.liveConnecting);
     this.refreshLabels();
     this.attachFeed(new ThinkingGlassesLiveFeed(this, this.bridgeAddress));
   }
@@ -354,10 +355,21 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private onFeedStatus(status: FeedStatus): void {
     if (this.mode !== "live") return;
     // A lost connection is shown as such; the city keeps its last known state.
-    if (status === "connected") this.modeBar.setModeLabel(ModeLabels.live);
-    else if (status === "connecting") this.modeBar.setModeLabel(ModeLabels.liveConnecting);
-    else if (status === "disconnected") this.modeBar.setModeLabel(ModeLabels.liveDisconnected);
+    if (status === "connected") this.setSession(ModeLabels.live);
+    else if (status === "connecting") this.setSession(ModeLabels.liveConnecting);
+    else if (status === "disconnected") this.setSession(ModeLabels.liveDisconnected);
     this.refreshDetail();
+  }
+
+  /** The session's mode and connection, shown in the menu's Session card (never opening it). */
+  private setSession(label: string): void {
+    let connection = "A recorded session, played on the glasses";
+    if (this.mode === "live") {
+      if (label === ModeLabels.live) connection = "Connected to the bridge at " + this.bridgeAddress;
+      else if (label === ModeLabels.liveDisconnected) connection = "The bridge at " + this.bridgeAddress + " is not answering; the city keeps its last state";
+      else connection = "Connecting to the bridge at " + this.bridgeAddress;
+    }
+    this.menu.setSession(label, this.mode === "live" ? "live" : "replay", connection);
   }
 
   // ------------------------------------------------------------- event path
@@ -652,7 +664,11 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   // ------------------------------------------------------- LEAF test surface
 
   getModeLabelText(): string {
-    return this.started ? this.modeBar.getModeLabelText() : "";
+    return this.started ? this.menu.getModeLabelText() : "";
+  }
+  /** The head-locked menu (launcher, wheel and Session card). */
+  getMenu(): ThinkingGlassesRadialMenu {
+    return this.menu;
   }
   getWorkerCount(): number {
     return this.started ? this.state.getWorkerCount() : 0;

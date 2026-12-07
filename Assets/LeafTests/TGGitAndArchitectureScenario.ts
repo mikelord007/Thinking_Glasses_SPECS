@@ -10,7 +10,7 @@
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
-import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
+import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 
 const file = (path: string, plot: number) => ({path: path, name: path.split("/").pop(), plot: plot, tier: 2, lines: 40})
 
@@ -54,7 +54,7 @@ export class TGGitAndArchitectureScenario extends Scenario {
     // --- Git railway -----------------------------------------------------------------------------
     const railway = views.getRailway()
     expect(railway.isVisible(), "the railway is on demand").toBe(false)
-    await interactor.pinch("DockGit")
+    await pinchMenu(interactor, "git")
     await waitUntil(() => railway.isVisible(), 2000, () => "railway did not appear")
     expect(railway.getStationCount(), "one station per commit").toBe(5)
     expect(railway.getMergeCount(), "the merge has two incoming tracks").toBe(1)
@@ -76,7 +76,7 @@ export class TGGitAndArchitectureScenario extends Scenario {
 
     // --- Architecture -----------------------------------------------------------------------------
     const overlay = views.getOverlay()
-    await interactor.pinch("DockArchitecture")
+    await pinchMenu(interactor, "architecture")
     await waitUntil(() => overlay.isActive(), 2000, () => "architecture did not turn on")
     expect(overlay.getHintDistricts().slice().sort().join(","), "districts with relations are marked, the others are not").toBe("lib,root,test,web,web-src")
 
@@ -99,7 +99,7 @@ export class TGGitAndArchitectureScenario extends Scenario {
     expect(rootLinks.length === 1 && rootLinks[0].label === "imports Lib", `root imports lib (${rootLinks.map((l) => l.label).join(", ")})`).toBe(true)
 
     // Off again: the layer goes, and a district pinch opens the district.
-    await interactor.pinch("DockArchitecture")
+    await pinchMenu(interactor, "architecture")
     await waitUntil(() => !overlay.isActive(), 2000, () => "architecture did not turn off")
     expect(overlay.getShownLinks().length, "links go with the layer").toBe(0)
     await interactor.pinch("Pick", "District_web")
@@ -108,7 +108,7 @@ export class TGGitAndArchitectureScenario extends Scenario {
     // Leave the scene showing both layers at once: a chosen commit and a chosen district.
     await interactor.pinch("Pick", "District_web")
     await waitUntil(() => main.getOpenDetail() === "none", 3000, () => "district did not close")
-    await interactor.pinch("DockArchitecture")
+    await pinchMenu(interactor, "architecture")
     await interactor.pinch("Pick", "District_web-src")
     await interactor.pinch("Pick", "Station_1392599")
     await sleep(400)

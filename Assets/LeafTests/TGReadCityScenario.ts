@@ -35,7 +35,7 @@ export class TGReadCityScenario extends Scenario {
     const main = getMain()
     const interactor = new TGInteractor()
 
-    // --- Start Replay through the real StartReplayButton --------------------------------
+    // --- Start Replay through the real menu: launcher, Session, Start Replay ------------
     await startReplay(interactor, main)
     expect(main.getModeLabelText(), "mode label").toBe("Replay")
 

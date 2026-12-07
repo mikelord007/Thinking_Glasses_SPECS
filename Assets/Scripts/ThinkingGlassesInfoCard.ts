@@ -453,6 +453,14 @@ export class ThinkingGlassesInfoCard {
     transform.setWorldPosition(center)
   }
 
+  /** Pose in the parent's own frame (facing the parent's +Z): its bottom centre at `bottomCenterLocal`. */
+  setLocalPose(bottomCenterLocal: vec3): void {
+    if (isNull(this.root)) return
+    const transform = this.root.getTransform()
+    transform.setLocalRotation(quat.quatIdentity())
+    transform.setLocalPosition(bottomCenterLocal.add(new vec3(0, this.currentHeight() - this.maxHeight / 2, 0)))
+  }
+
   destroy(): void {
     if (!isNull(this.root)) this.root.destroy()
   }

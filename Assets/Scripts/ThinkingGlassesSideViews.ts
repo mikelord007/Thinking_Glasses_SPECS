@@ -1,9 +1,9 @@
 /**
- * ThinkingGlassesSideViews - everything that stands beside the city: the dock of
- * view controls, the web output board, the "Show the agent" card, the git
+ * ThinkingGlassesSideViews - everything that stands beside the city: the web output board, the "Show the agent" card, the git
  * railway and the architecture links.
  *
- * Owns: those views and which of them is open. The "Show the agent" flow itself
+ * Owns: those views and which of them is open (the head-locked menu opens and closes them
+ * through toggle()). The "Show the agent" flow itself
  * (picture, mark, words, review, send) lives in ThinkingGlassesShowAgent.
  *
  * Expects: side events from Main (handle), update() every frame, and the city
@@ -13,8 +13,6 @@
  * Must not: change city state, or decide anything about questions and answers.
  */
 
-import { CanvasController } from "UIKit.lspkg/Scripts/Utility/CanvasController";
-import { ElementContent, FlexAlign, FlexJustify, addButton, contentHost, flexRow, makeCardRect, obj, roleSize } from "./UIKitHelpers";
 import { MeshPart, Palette, makeChild } from "./Meshes/MeshKit";
 import { ArchitectureEvent, GitGraphEvent, InstructionStatusEvent, PreviewUpdateEvent, SessionFeed, SideEvent } from "./ThinkingGlassesProtocol";
 import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
@@ -31,30 +29,8 @@ import { RepoOpEvent } from "./ThinkingGlassesProtocol";
 import { ThinkingGlassesPedestal } from "./ThinkingGlassesPedestal";
 import { THEMES, ThemeId, isThemeId } from "./ThinkingGlassesTheme";
 
-export type DockView = "web" | "show" | "git" | "model" | "architecture" | "settings";
-
-const DOCK_ITEMS: { id: DockView; label: string; name: string; w: number }[] = [
-  { id: "web", label: "Web", name: "DockWeb", w: 3.9 },
-  { id: "show", label: "Show agent", name: "DockShowAgent", w: 7.2 },
-  { id: "git", label: "Git", name: "DockGit", w: 3.5 },
-  { id: "model", label: "3D", name: "DockModel", w: 3.2 },
-  { id: "architecture", label: "Architecture", name: "DockArchitecture", w: 8.4 },
-  { id: "settings", label: "Settings", name: "DockSettings", w: 6.0 },
-];
-const DOCK_BUTTON_H = 3;
-const DOCK_GAP = 0.3;
-const DOCK_PAD_X = 0.4;
-const DOCK_PAD_Y = 0.5;
-const DOCK_W = 34.5; // 3.9 + 7.2 + 3.5 + 3.2 + 8.4 + 6.0 + 5 * 0.3 + 2 * 0.4
-const DOCK_H = DOCK_BUTTON_H + 2 * DOCK_PAD_Y;
-const MODE_BAR_H = 6;
-/** The dock lies flatter than the mode bar, like the front lip of a console. */
-const DOCK_EXTRA_PITCH_DEG = -40;
-const DOCK_SEAM_CM = 0.3;
-const DOCK_FILL = new vec4(0.07, 0.19, 0.4, 0.88);
-const DOCK_BORDER = new vec4(0.85, 0.94, 1.0, 0.75);
-const TEXT_ON = new vec4(1.0, 0.78, 0.35, 1);
-const TEXT_OFF = new vec4(1, 1, 1, 1);
+/** The views the menu opens and closes. */
+export type SideViewId = "web" | "show" | "git" | "model" | "architecture" | "settings";
 
 /** Bottom centre of the output stand (board and Show-the-agent card), city-local cm: left of the city. */
 const STAND_LOCAL = new vec3(-(CITY_W / 2 + 12), 1, 3);
@@ -80,7 +56,6 @@ const KEY_THEME = "tg.theme";
 export interface SideViewDeps {
   uiRoot: SceneObject;
   cityRoot: SceneObject;
-  modeBarRoot: SceneObject;
   camera: SceneObject;
   material: Material;
   city: ThinkingGlassesCityController;
@@ -94,8 +69,6 @@ export class ThinkingGlassesSideViews {
   onSettingsChanged: ((settings: Settings) => void) | null = null;
 
   private deps: SideViewDeps;
-  private dockRoot!: SceneObject;
-  private dockLabels: { [id: string]: ElementContent } = {};
   private board: ThinkingGlassesInfoCard;
   private show: ThinkingGlassesShowAgent;
   private railway: ThinkingGlassesGitRailway;
@@ -122,7 +95,6 @@ export class ThinkingGlassesSideViews {
 
   constructor(deps: SideViewDeps) {
     this.deps = deps;
-    this.buildDock();
 
     this.board = new ThinkingGlassesInfoCard(deps.uiRoot, "WebBoard", {
       width: BOARD_W, rows: 2, buttons: 2, viewDistanceCm: 90, image: { height: BOARD_IMAGE_H },
@@ -140,7 +112,6 @@ export class ThinkingGlassesSideViews {
       getFeed: deps.getFeed,
       isLive: deps.isLive,
     });
-    this.show.onOpenChanged = () => this.renderDock();
     this.show.onBoardNote = (note) => {
       this.boardNote = note;
       this.renderBoard();
@@ -174,7 +145,6 @@ export class ThinkingGlassesSideViews {
     this.settingsCard.onClose = () => this.setSettingsOpen(false);
     this.settingsCard.onButton = (id) => this.cycleSetting(id);
     this.loadSettings();
-    this.renderDock();
   }
 
   // ---- Events -----------------------------------------------------------------
@@ -238,9 +208,9 @@ export class ThinkingGlassesSideViews {
     this.show.update(dt);
   }
 
-  // ---- Dock --------------------------------------------------------------------
+  // ---- Opening and closing views ---------------------------------------------------
 
-  toggle(view: DockView): void {
+  toggle(view: SideViewId): void {
     if (view === "web") this.setBoardOpen(!this.boardOpen);
     else if (view === "show") {
       if (this.show.isOpen()) this.show.close();
@@ -249,10 +219,9 @@ export class ThinkingGlassesSideViews {
     else if (view === "architecture") this.setArchitectureActive(!this.overlay.isActive());
     else if (view === "settings") this.setSettingsOpen(!this.settingsOpen);
     else if (view === "model") this.setPedestalOpen(!this.pedestal.isOpen());
-    this.renderDock();
   }
 
-  isViewOn(view: DockView): boolean {
+  isViewOn(view: SideViewId): boolean {
     if (view === "web") return this.boardOpen;
     if (view === "show") return this.show.isOpen();
     if (view === "git") return this.railway.isVisible();
@@ -263,54 +232,6 @@ export class ThinkingGlassesSideViews {
 
   private setPedestalOpen(open: boolean): void {
     this.pedestal.setOpen(open);
-    this.renderDock();
-  }
-
-  private buildDock(): void {
-    const bar = this.deps.modeBarRoot.getTransform();
-    const root = global.scene.createSceneObject("ViewDock");
-    root.setParent(this.deps.uiRoot);
-    root.layer = this.deps.uiRoot.layer;
-    // A strip in front of the mode bar's lower edge, lying flatter than the bar.
-    const barRotation = bar.getWorldRotation();
-    const rotation = barRotation.multiply(quat.angleAxis((DOCK_EXTRA_PITCH_DEG * Math.PI) / 180, vec3.right()));
-    const barBottom = bar.getWorldPosition().sub(barRotation.multiplyVec3(vec3.up()).uniformScale(MODE_BAR_H / 2));
-    const position = barBottom
-      .sub(rotation.multiplyVec3(vec3.up()).uniformScale(DOCK_H / 2 + DOCK_SEAM_CM))
-      .add(rotation.multiplyVec3(vec3.forward()).uniformScale(0.3));
-    root.getTransform().setWorldRotation(rotation);
-    root.getTransform().setWorldPosition(position);
-
-    new CanvasController(root).ensure(new vec2(DOCK_W, DOCK_H));
-    const plate = makeCardRect(obj(root, "Plate"), DOCK_W, DOCK_H, { color: DOCK_FILL, border: true, cornerRadius: 1.1 });
-    plate.borderSize = 0.1;
-    plate.borderColor = DOCK_BORDER;
-    plate.initialize();
-    const column = flexRow(contentHost(root), DOCK_W, DOCK_H, {
-      gap: DOCK_GAP, padX: DOCK_PAD_X, padY: DOCK_PAD_Y, justify: FlexJustify.Start, align: FlexAlign.Center,
-    });
-    for (let i = 0; i < DOCK_ITEMS.length; i++) {
-      const item = DOCK_ITEMS[i];
-      const made = addButton(column, item.label, item.w, DOCK_BUTTON_H, () => this.toggle(item.id), {
-        role: "Button", variant: { shape: "Rectangle", style: "Secondary" }, padX: 0.4,
-      });
-      made.button.sceneObject.name = item.name;
-      made.content.textSize = roleSize("Button", 78);
-      made.content.useTextColorOverride = true;
-      made.content.textColorOverride = TEXT_OFF;
-      made.button.initialize();
-      this.dockLabels[item.id] = made.content;
-    }
-    this.setLayer(root, root.layer);
-    this.dockRoot = root;
-  }
-
-  private renderDock(): void {
-    for (let i = 0; i < DOCK_ITEMS.length; i++) {
-      const id = DOCK_ITEMS[i].id;
-      const label = this.dockLabels[id];
-      if (label) label.textColorOverride = this.isViewOn(id) ? TEXT_ON : TEXT_OFF;
-    }
   }
 
   // ---- Web output board ---------------------------------------------------------
@@ -370,7 +291,6 @@ export class ThinkingGlassesSideViews {
     this.boardOpen = open;
     this.renderBoard();
     if (opening) this.board.setPose(this.deps.city.localToWorld(STAND_LOCAL), this.deps.camera.getTransform().getWorldPosition());
-    this.renderDock();
   }
 
   private boardStatus(): string {
@@ -411,7 +331,6 @@ export class ThinkingGlassesSideViews {
       this.renderBoard();
     }
     this.show.open();
-    this.renderDock();
   }
 
   // ---- Git railway ----------------------------------------------------------------
@@ -424,7 +343,6 @@ export class ThinkingGlassesSideViews {
   private setRailwayVisible(visible: boolean): void {
     this.railway.setVisible(visible);
     if (!visible) this.selectCommit("");
-    this.renderDock();
   }
 
   /** Choose a station: its commit's files light up in the city. "" clears. */
@@ -466,7 +384,6 @@ export class ThinkingGlassesSideViews {
   private setArchitectureActive(active: boolean): void {
     this.overlay.setActive(active);
     if (!active) this.overlay.selectDistrict("");
-    this.renderDock();
   }
 
   isArchitectureActive(): boolean {
@@ -535,7 +452,6 @@ export class ThinkingGlassesSideViews {
     this.settingsOpen = open;
     this.renderSettings();
     if (opening) this.settingsCard.setPose(this.deps.city.localToWorld(SETTINGS_LOCAL), this.deps.camera.getTransform().getWorldPosition());
-    this.renderDock();
   }
 
   private renderSettings(): void {
@@ -619,14 +535,6 @@ export class ThinkingGlassesSideViews {
   }
   getSettingsRows(): string[] {
     return this.settingsCard.isOpen() ? this.settingsCard.getRowTexts() : [];
-  }
-
-  private setLayer(parent: SceneObject, layer: LayerSet): void {
-    for (let i = 0; i < parent.getChildrenCount(); i++) {
-      const child = parent.getChild(i);
-      child.layer = layer;
-      this.setLayer(child, layer);
-    }
   }
 }
 

@@ -41,7 +41,6 @@
     figuresRoot: false
     labels: false
     logFrameStats: false
-    modeBar: false
     offscreenArrow: false
     questionCard: false
     replayAckDelaySec: false
@@ -59,10 +58,9 @@
     []
   DefaultScriptInputs:
     - debugColliders: false
-      modeBar: !<MappingBased.AssignableType_1> 00000000-0000-0000-0000-000000000000
-      questionCard: !<MappingBased.AssignableType_2> 00000000-0000-0000-0000-000000000000
-      labels: !<MappingBased.AssignableType_3> 00000000-0000-0000-0000-000000000000
-      offscreenArrow: !<MappingBased.AssignableType_4> 00000000-0000-0000-0000-000000000000
+      questionCard: !<MappingBased.AssignableType_1> 00000000-0000-0000-0000-000000000000
+      labels: !<MappingBased.AssignableType_2> 00000000-0000-0000-0000-000000000000
+      offscreenArrow: !<MappingBased.AssignableType_3> 00000000-0000-0000-0000-000000000000
       cityRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
       townSquare: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
       figuresRoot: !<reference.SceneObject> 00000000-0000-0000-0000-000000000000
@@ -83,10 +81,9 @@
       {}
   InputLines:
     - '// @input bool debugColliders {"hint":"Wireframe every collider under CityRoot (takes effect on preview restart)"}'
-    - // @input AssignableType_1 modeBar
-    - // @input AssignableType_2 questionCard
-    - // @input AssignableType_3 labels
-    - // @input AssignableType_4 offscreenArrow
+    - // @input AssignableType_1 questionCard
+    - // @input AssignableType_2 labels
+    - // @input AssignableType_3 offscreenArrow
     - // @input SceneObject cityRoot
     - '// @input SceneObject townSquare {"hint":"Anchor for the parent agent; cards for square/parent requests open above it"}'
     - // @input SceneObject figuresRoot

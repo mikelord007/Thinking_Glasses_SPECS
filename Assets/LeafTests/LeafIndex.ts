@@ -24,6 +24,8 @@ import {TGShowAgentScenario} from "./TGShowAgentScenario"
 import {ShowAgentReviewShowcase} from "./TGShowAgentReviewShowcase"
 import {TGLayoutShowcaseScenario} from "./TGLayoutShowcaseScenario"
 import {TGStreetsLayoutScenario} from "./TGStreetsLayoutScenario"
+import {TGRadialMenuScenario} from "./TGRadialMenuScenario"
+import {TGMenuShowcaseScenario} from "./TGMenuShowcaseScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -46,6 +48,7 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c13-replay-cues", typename: TGReplayCuesScenario.getTypeName()},
     {id: "c14-show-agent", typename: TGShowAgentScenario.getTypeName()},
     {id: "c15-streets-layout", typename: TGStreetsLayoutScenario.getTypeName()},
+    {id: "c16-radial-menu", typename: TGRadialMenuScenario.getTypeName()},
     {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
     {id: "live-pedestal", typename: TGLivePedestalScenario.getTypeName()},
     {id: "live-show-agent", typename: TGLiveShowAgentScenario.getTypeName()},
@@ -53,5 +56,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "show-theme", typename: TGThemeShowcaseScenario.getTypeName()},
     {id: "show-agent-review", typename: ShowAgentReviewShowcase.getTypeName()},
     {id: "show-layout", typename: TGLayoutShowcaseScenario.getTypeName()},
+    {id: "show-menu", typename: TGMenuShowcaseScenario.getTypeName()},
   ]
 }
