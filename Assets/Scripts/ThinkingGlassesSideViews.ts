@@ -20,8 +20,7 @@ import { ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { ThinkingGlassesGitRailway } from "./ThinkingGlassesGitRailway";
 import { ThinkingGlassesArchitectureView } from "./ThinkingGlassesArchitectureView"; // [arch-model]
-import { sameColor } from "./ThinkingGlassesColorSampler";
-import { ThinkingGlassesShowAgent } from "./ThinkingGlassesShowAgent";
+import { ThinkingGlassesShowAgent } from "./ThinkingGlassesShowAgent"; // [no-box] `import { sameColor } from "./ThinkingGlassesColorSampler"` removed (file deleted)
 import { ExitOutcome, SoundMode, ThinkingGlassesEffects } from "./ThinkingGlassesEffects";
 import { CITY_W, cityFootprint } from "./ThinkingGlassesCityLayout";
 import { CitySize, isCitySize, parentSpotLocal } from "./ThinkingGlassesStreetsLayout"; // [CitySize] CitySize, isCitySize
@@ -126,10 +125,7 @@ export class ThinkingGlassesSideViews {
       this.boardNote = note;
       this.renderBoard();
     };
-    // A page-colour instruction is on its way: show the page it will change.
-    this.show.onSteppedAside = () => {
-      if (this.preview && this.preview.configured) this.setBoardOpen(true);
-    };
+    // [no-box] removed: onSteppedAside (only the "Page colour" quick action stepped the card aside for the page).
 
     this.railway = new ThinkingGlassesGitRailway(deps.cityRoot, deps.material);
     this.railway.onStationPinched = (sha) => this.selectCommit(this.railway.getSelected() === sha ? "" : sha);
@@ -283,11 +279,7 @@ export class ThinkingGlassesSideViews {
     if (e.version > 0 && e.image && e.version !== this.boardTextureVersion && e.version !== this.loadingVersion) {
       this.loadPreviewImage(e.version, e.image);
     }
-    // The page now shows the colour that was asked for: say so.
-    const asked = this.show.getLastPageColor();
-    if (asked && e.status === "ok" && e.background && sameColor(e.background, asked)) {
-      this.boardNote = "Page background is now " + e.background.toUpperCase() + ", as sampled";
-    }
+    // [no-box] removed: the "Page background is now …, as sampled" note (it followed the removed "Page colour" action).
     this.renderBoard();
   }
 

@@ -4,10 +4,10 @@
  * Lens; see bridge/README.md. Not part of the self-contained regression set.
  *
  * Nothing injected: go Live, wait for the Claude session to report in, open "Show agent",
- * freeze the Preview's real simulated-room camera frame, mark a box, ask in words, Review,
- * Send. The bridge saves the frame and crop in the agent's project and hands the session the
- * paths; the Lens waits for the bridge's instruction_status "sent" and shows its detail.
- * What the agent then does with the pictures is checked outside the Lens.
+ * freeze the Preview's real simulated-room camera frame, ask in words, Send. The bridge saves
+ * the frame in the agent's project and hands the session the path; the Lens waits for the
+ * bridge's instruction_status "sent" and shows its detail.
+ * What the agent then does with the picture is checked outside the Lens.
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
@@ -15,10 +15,7 @@ import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
 import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
 
 const BRIDGE = "127.0.0.1:8799"
-const WORDS = "What do you see inside the box I marked, and what colour is it? Write one sentence into room-answer.txt"
-/** Where the box goes (0..1 of the picture, v up): the left side of the wooden arches at the far end of the simulated plaza. */
-const MARK_U = 0.36
-const MARK_V = 0.91
+const WORDS = "What do you see in the middle of this picture, and what colour is it? Write one sentence into room-answer.txt"
 
 @component
 export class TGLiveShowAgentScenario extends Scenario {
@@ -36,24 +33,20 @@ export class TGLiveShowAgentScenario extends Scenario {
     await waitUntil(() => main.getAgentActivityCount("parent") > 0, 60000, () => "the Claude session never started its first turn")
     print(`[TG-LIVE] claude session working: ${main.getDistrictCount()} districts, ${main.getBuildingCount()} buildings`)
 
-    // --- The real simulated-room frame, a box, the words -----------------------------------------
+    // --- The real simulated-room frame and the words ----------------------------------------------
     await pinchMenu(interactor, "show")
     await waitUntil(() => show.isPictureReady(), 5000, () => `no picture (rows: ${show.getRows().join(" | ")})`)
     expect(show.isPictureFromCamera(), "the Preview's camera gave the picture").toBe(true)
-    show.setBoxSize("M")
-    show.markAt(MARK_U, MARK_V)
     await waitUntil(() => {
       const m = show.getMeasurement()
-      return !!m && !m.surfacePending && m.notes.join(" ").indexOf("Measuring depth") < 0
-    }, 6000, () => `measurement never settled (rows: ${show.getRows().join(" | ")})`)
+      return show.isFrameReady() && !!m && !m.surfacePending && m.notes.join(" ").indexOf("Measuring depth") < 0
+    }, 6000, () => `picture or centre measurement never settled (rows: ${show.getRows().join(" | ")})`)
     const m = show.getMeasurement()!
-    print(`[TG-LIVE] marked ${m.hex}, ${m.distanceCm} cm, ${m.widthCm} x ${m.heightCm} cm, ${m.surface}, notes: ${m.notes.join("; ")}`)
+    print(`[TG-LIVE] centre: ${m.distanceCm} cm, ${m.surface}, notes: ${m.notes.join("; ")}`)
     await waitUntil(() => show.getCard().getField() !== null, 3000, () => "field never initialised")
     show.getCard().getField()!.simulateVoiceResult(WORDS, true)
     await sleep(300)
-    await interactor.pinch("ShowAgentCardButton0") // Review
-    await waitUntil(() => show.isDraftReady(), 5000, () => "picture never prepared")
-    print(`[TG-LIVE] review: ${show.getRows().join(" | ")}`)
+    print(`[TG-LIVE] compose: ${show.getRows().join(" | ")}`)
 
     // --- Send; the bridge says what became of it ------------------------------------------------
     await interactor.pinch("ShowAgentCardButton0") // Send
@@ -64,7 +57,7 @@ export class TGLiveShowAgentScenario extends Scenario {
     const rows = show.getRows().join(" | ")
     print(`[TG-LIVE] instruction ${msg.id} -> ${state} | ${rows}`)
     expect(state, `the agent took the instruction (${rows})`).toBe("sent")
-    expect(rows.indexOf("2 pictures") >= 0, `the bridge's detail names the pictures (${rows})`).toBe(true)
+    expect(rows.indexOf("picture") >= 0, `the bridge's detail names the picture (${rows})`).toBe(true)
     await sleep(3000) // keep the card in view; the Lens stays connected while Claude starts
     print("[TG-LIVE] live-show-agent done")
   }

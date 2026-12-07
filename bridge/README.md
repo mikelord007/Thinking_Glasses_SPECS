@@ -335,21 +335,16 @@ instruct in your own words. Nothing is sent before **Send**.
 1. **Picture.** Opening the card freezes one camera frame (**Retake** takes another). In
    Lens Studio's Preview this is the simulated room's camera; when no camera frame comes, a
    labelled sample picture stands in.
-2. **Mark.** Pinch the thing in the picture: a box is drawn around that point (**Box: S / M /
-   L** sets its size; M is 14% of the picture's shorter side). The card measures what it can
-   and says what it could not: the average colour (`#RRGGBB`), the distance from depth, the
-   real-world width and height (depth and the camera intrinsics), and whether the surface is
-   horizontal, vertical or sloped (world query). A missing value is named ("No depth at the
-   marked spot…", "Surface not measured…"), never guessed.
-3. **Words.** Say (the field's microphone) or type the question or instruction, e.g. "What
-   is this, and what colour is it?". **Review** needs words.
-4. **Review.** "Send this to the parent agent?": the words, the measurements, and what goes
-   with them ("With: picture 896×1024 + marked part 195×195 (63 KB) · Preview's simulated
-   room"). **Back** returns to marking.
-5. **Send.** One `instruction` with the words, the whole frame and the marked part as JPEG,
-   and the measurements (`context`, labelled `source: "preview"` or `"glasses"`). The card
-   then shows what the bridge reported, with its detail ("Claude is starting on it, with 2
-   pictures and the measurements."):
+2. **Words.** Right under the picture: say (the field's microphone) or type the question or
+   instruction, e.g. "What is this, and what colour is it?". Under the picture the card says
+   what goes with the words ("With the whole picture 1024×768 (63 KB) · Preview's simulated
+   room"). **Send** needs words. There is nothing to mark: the agent gets the whole picture.
+3. **Send.** One `instruction` with the words, the whole frame as JPEG (`kind: "frame"`, no
+   crop, no region) and only what was honestly measured (`context`: `source: "preview"` or
+   `"glasses"`, notes, and the distance and surface orientation at the centre of the picture
+   when depth and the world query gave them, with a note saying so). The card then shows
+   what the bridge reported, with its detail ("Claude is starting on it, with 1 picture and
+   the measurements."):
    - **Sent**: the agent has it. A question keeps the card open so the detail stays readable.
    - **Queued**: the agent is busy and gets it when its current turn ends.
    - **Waiting** (sent by the bridge since the wake-up hook change; the Lens card does not
@@ -360,12 +355,6 @@ instruct in your own words. Nothing is sent before **Send**.
      session ended while it waited). The card shows the words to type in the agent's
      terminal; the agent can still fetch the picture with `get_room_context`.
    - **Failed**: the bridge refused it and says why (for example a picture too large).
-
-**Page colour** is the one quick action on the mark step: it turns the measured colour (and
-the words, as the name of the thing: "door") into "Change the page background to #8C6851,
-sampled from the door." and goes to Review. When that is sent, the card steps aside after a
-moment and the Web board opens; when a later screenshot's measured background matches, the
-board says so.
 
 Codex starts a new turn with an instruction at once, or queues it behind the current turn.
 An idle Claude session is started by the wake-up hook (or the MCP channel), a busy one gets
@@ -413,7 +402,7 @@ a pumpkin, lanterns). Switching theme keeps every agent, question and card in pl
 |-------|------------|
 | Live | Real events from the companion: the provider's session, the repo, its git history, page screenshots and model file. |
 | Replay | A labelled script in the Lens: a three-district waitlist task, three workers, one question; a clone and a pull early; after the answer two workers leave, the Tests worker is cancelled, then a commit (nothing happens) and a push to "origin". It has no page, model, git graph or links, and sends nothing. |
-| Show-agent picture | In Lens Studio's Preview: a real frame of the Preview's simulated-room camera, and the measurements are real for that simulated room (depth, intrinsics, world query), labelled "simulated room" on the card and to the agent. A labelled sample picture only when no camera frame comes (and in `c8` / `live-color-to-website`, which inject the sample room on purpose). On the glasses: one frozen camera frame (not yet tried on glasses). |
+| Show-agent picture | In Lens Studio's Preview: a real frame of the Preview's simulated-room camera, and the measurements are real for that simulated room (depth, intrinsics, world query), labelled "simulated room" on the card and to the agent. A labelled sample picture only when no camera frame comes. On the glasses: one frozen camera frame (not yet tried on glasses). |
 | Words with the picture | The text field's dictation on the glasses; in Preview, typed (the checks inject them as a voice result). |
 | Room context with an instruction | The pictures and numbers the Lens sends, passed to the agent unchanged and labelled by `source` (glasses or simulator); the agent opens the real JPEG files. Verified end to end from the Lens (`live-show-agent`): the Preview's simulated-room frame and a box on the far arches went Lens → bridge → a headless Claude Code session, which opened both saved JPEGs with Read and wrote "the left side of a tunnel of curved wooden arches at the far end of the plaza … warm tan to reddish-brown". Codex 0.174.0 received pictures as image inputs, tested with a generated picture only (not from the Lens). Not yet tried with pictures from the glasses. |
 | Agent tools (MCP) | Real: the agent's call captures its real page and copies its real model file, exactly as the config route does; `get_room_context` returns the pictures and numbers the Lens sent, unchanged. Verified with a headless Claude Code session (see the bridge report); not yet with Codex. |
@@ -431,14 +420,12 @@ LEAF scenarios (`Assets/LeafTests/LeafIndex.ts`). `live-*` need a running compan
 - `c5-finished-worker-leaves`: a finished worker leaves and can come back.
 - `c6-answer-in-own-words`: the reply field sends free text; options still one pinch.
 - `c7-agent-card-and-chips`: activity chips and the agent card.
-- `c8-color-from-room`: sample, name, confirm, honest handoff, sent, matching page.
 - `c9-git-and-architecture`: stations, merge, commit pins; links and their limits.
 - `c10-effects-and-settings`: which operation animates, sound modes, reduced effects.
 - `c11-themes`: themes switch mid-question without disturbing the session.
 - `c12-pedestal`: plinth states, fitting, keeping the last good model.
 - `c13-replay-cues`: the Replay script plays each cue in order.
-- `c14-show-agent`: on the Preview's simulated room: a real camera frame, a marked box with distance, size (agrees with the intrinsics) and surface, words, Review, and the outgoing `instruction` (two JPEGs, only measured context fields, `source: "preview"`); an honest handoff without a companion, the bridge's detail when it reports.
-- `live-color-to-website`: (companion + a real agent with a web page) the full colour loop: Show agent from the Web board, the sample room's door, Page colour, Send; the agent edits the page and the board shows the sampled colour.
+- `c14-show-agent`: on the Preview's simulated room: a real camera frame, words, Send, and the outgoing `instruction` (one frame JPEG, no crop or region, only honest context fields: `source: "preview"`, notes, centre distance/surface); an honest handoff without a companion, the bridge's detail when it reports.
 - `live-show-agent`: (companion + a Claude session reporting to it, with `--claude-hold-stop`) the Preview's real simulated-room frame, a box on the far arches, a question, Send; passes when the bridge reports `sent` with "2 pictures" in its detail. What the agent then does with the pictures is checked outside the Lens (the saved JPEGs, the session transcript, its answer).
 - `live-pedestal`: (companion + a project that names a model) the real file on the plinth.
 - `show-effects`: holds one animation mid-flight; each run shows the next.

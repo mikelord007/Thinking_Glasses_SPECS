@@ -1,10 +1,9 @@
 // ThinkingGlassesInfoCard.ts — a small world-space card built at runtime: a title with a
-// close button, an optional picture (pinchable, reports where it was pinched), a few lines
-// of text, an optional colour swatch, an optional text field (speech or keyboard) and a
-// row of buttons.
+// close button, an optional picture, a few lines of text, an optional text field (speech
+// or keyboard) and a row of buttons.
 //
 // Used for everything that is "look at one thing and maybe act on it": an agent's card,
-// the sampled-colour confirmation, a commit, an architecture link, the settings.
+// the Show-the-agent picture, a commit, an architecture link, the settings.
 //
 // Passive view: the owner pushes content in with show() and listens to onButton / onClose.
 // The card never hides itself and holds no domain state. It is a plain class (not a
@@ -16,7 +15,6 @@
 
 import {CanvasController} from "UIKit.lspkg/Scripts/Utility/CanvasController"
 import {TextInputField} from "UIKit.lspkg/Scripts/Components/TextInputField/TextInputField"
-import {Interactable} from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable"
 import {
   Button,
   ElementContent,
@@ -92,15 +90,10 @@ export interface InfoContent {
   title: string
   rows: InfoRow[]
   buttons?: InfoButton[]
-  /** RGB 0..1; shown as a wide swatch under the rows. */
-  swatch?: vec3 | null
   /** Picture for the image cell (cards built with `image`); null keeps the placeholder. */
   image?: Texture | null
   /** Width / height of the picture; it is fitted inside the image cell. */
   imageAspect?: number
-  /** Where the picture was last pinched (0..1, v up); draws a small ring there, or a box of
-   *  w x h (fractions of the picture) when they are given. */
-  marker?: {u: number; v: number; w?: number; h?: number} | null
   /** Hide the text field (cards built with `field`); it keeps its text. */
   fieldHidden?: boolean
 }
@@ -111,7 +104,7 @@ export interface InfoCardOptions {
   buttons: number
   viewDistanceCm?: number
   /** Adds an image cell of this height (cm) under the header. */
-  image?: {height: number; pinchable?: boolean}
+  image?: {height: number}
   /** Adds a one-line text field (microphone + keyboard) above the buttons. */
   field?: {placeholder: string}
   /** Most lines one text row wraps onto (default 3); longer text is cut at the last line. */
@@ -135,11 +128,8 @@ const CLOSE_SIZE = 2.6
 const ROW_H = 1.5
 /** Each further wrapped line of a row adds this much (Caption line pitch at reading distance). */
 const LINE_H = 0.9
-const SWATCH_H = 3.2
 const BUTTON_H = 3.0
 const FIELD_H = 3.0
-const MARKER_SIZE = 1.1
-const MARKER_EDGE = 0.14
 const IMAGE_EMPTY = new vec4(0.03, 0.09, 0.2, 1)
 
 const PLATE_FILL = new vec4(0.07, 0.19, 0.4, 0.9)
@@ -154,8 +144,6 @@ export class ThinkingGlassesInfoCard {
 
   onButton: ((id: string) => void) | null = null
   onClose: (() => void) | null = null
-  /** The picture was pinched at (u, v), both 0..1, v up. */
-  onImagePinched: ((u: number, v: number) => void) | null = null
   onFieldChanged: ((text: string) => void) | null = null
 
   readonly root: SceneObject
@@ -182,9 +170,6 @@ export class ThinkingGlassesInfoCard {
   private rowShown: boolean[] = []
   private rowItems: FlexItem[] = []
   private rowHeights: number[] = []
-  private swatchCell: SceneObject
-  private swatchRect: RoundedRectangle
-  private swatchShown = true
   private buttonRow: SceneObject
   private buttonRowShown = true
   private buttons: Button[] = []
@@ -196,10 +181,6 @@ export class ThinkingGlassesInfoCard {
   private imageRect: RoundedRectangle | null = null
   private imageSize: vec2 = new vec2(1, 1)
   private shownImage: Texture | null = null
-  private markerObject: SceneObject | null = null
-  /** Four thin bars (left, right, top, bottom): a fill would hide what was marked. */
-  private markerEdges: RoundedRectangle[] = []
-  private markerSize: vec2 = new vec2(0, 0)
   private readonly hasField: boolean
   private field: TextInputField | null = null
   private fieldRow: SceneObject | null = null
@@ -222,7 +203,7 @@ export class ThinkingGlassesInfoCard {
     this.rowEm = roleSize("Caption", this.viewDistance) / 43.886
     const tallRows: number[] = []
     for (let i = 0; i < this.maxRows; i++) tallRows.push(rowHeight(this.rowLines))
-    this.maxHeight = this.heightFor(tallRows, true, this.maxButtons > 0, this.hasField)
+    this.maxHeight = this.heightFor(tallRows, this.maxButtons > 0, this.hasField)
 
     const root = global.scene.createSceneObject(name)
     root.setParent(parent)
@@ -266,7 +247,6 @@ export class ThinkingGlassesInfoCard {
 
     // Picture.
     if (opts.image) {
-      const pinchable = opts.image.pinchable === true
       flexChild(columnObject, {w: this.inner, h: this.imageH}, (cell) => {
         cell.name = name + "ImageCell"
         const imageObject = obj(cell, name + "Image")
@@ -277,34 +257,6 @@ export class ThinkingGlassesInfoCard {
         this.imageObject = imageObject
         this.imageRect = rect
         this.imageSize = new vec2(this.inner, this.imageH)
-
-        const marker = obj(imageObject, name + "Marker", new vec3(0, 0, 0.12))
-        for (let e = 0; e < 4; e++) {
-          const bar = makeCardRect(obj(marker, name + "MarkerEdge" + e), MARKER_EDGE, MARKER_EDGE, {color: ACCENT_AMBER, cornerRadius: 0})
-          bar.initialize()
-          this.markerEdges.push(bar)
-        }
-        marker.enabled = false
-        this.markerObject = marker
-
-        if (pinchable) {
-          const collider = imageObject.createComponent("Physics.ColliderComponent") as ColliderComponent
-          const box = Shape.createBoxShape()
-          box.size = new vec3(this.inner, this.imageH, 0.4)
-          collider.shape = box
-          const interactable = imageObject.createComponent(Interactable.getTypeName()) as Interactable
-          interactable.onTriggerEnd.add((e) => {
-            if (!this.open || !this.onImagePinched) return
-            const interactor: any = e && (e as any).interactor
-            const hit: vec3 | null = interactor ? (interactor.targetHitPosition ?? (interactor.targetHitInfo ? interactor.targetHitInfo.hit.position : null)) : null
-            if (!hit) return
-            const local = imageObject.getTransform().getInvertedWorldTransform().multiplyPoint(hit)
-            const u = local.x / this.imageSize.x + 0.5
-            const v = local.y / this.imageSize.y + 0.5
-            if (u < 0 || u > 1 || v < 0 || v > 1) return
-            this.onImagePinched(u, v)
-          })
-        }
       })
     }
 
@@ -325,18 +277,6 @@ export class ThinkingGlassesInfoCard {
       this.rowObjects.push(t.getSceneObject())
       this.rowShown.push(true)
     }
-
-    // Swatch.
-    let swatchRect: RoundedRectangle | null = null
-    this.swatchCell = flexChild(columnObject, {w: this.inner, h: SWATCH_H}, (cell) => {
-      cell.name = name + "Swatch"
-      const rectObject = obj(cell, "Fill")
-      swatchRect = makeCardRect(rectObject, this.inner, SWATCH_H, {color: new vec4(1, 1, 1, 1), border: true, cornerRadius: 0.6})
-      swatchRect.borderSize = 0.1
-      swatchRect.borderColor = PLATE_BORDER
-      swatchRect.initialize()
-    })
-    this.swatchRect = swatchRect as unknown as RoundedRectangle
 
     // Text field: the user's own words, spoken (its microphone) or typed.
     if (opts.field) {
@@ -487,17 +427,17 @@ export class ThinkingGlassesInfoCard {
     if (this.onFieldChanged) this.onFieldChanged(this.getFieldText())
   }
 
-  private heightFor(rowHeights: number[], swatch: boolean, buttons: boolean, field: boolean): number {
+  private heightFor(rowHeights: number[], buttons: boolean, field: boolean): number {
     const image = this.imageH > 0
     const rows = rowHeights.length
     let rowsH = 0
     for (let i = 0; i < rows; i++) rowsH += rowHeights[i]
-    const cells = 1 + rows + (swatch ? 1 : 0) + (buttons ? 1 : 0) + (image ? 1 : 0) + (field ? 1 : 0)
-    return PAD_TOP + PAD_BOTTOM + HEADER_H + rowsH + (swatch ? SWATCH_H : 0) + (buttons ? BUTTON_H : 0) +
+    const cells = 1 + rows + (buttons ? 1 : 0) + (image ? 1 : 0) + (field ? 1 : 0)
+    return PAD_TOP + PAD_BOTTOM + HEADER_H + rowsH + (buttons ? BUTTON_H : 0) +
       (image ? this.imageH : 0) + (field ? FIELD_H : 0) + GAP * (cells - 1)
   }
 
-  /** Fit the picture inside its cell and place the marker ring. */
+  /** Fit the picture inside its cell. */
   private renderImage(): void {
     const rect = this.imageRect
     if (!rect || !this.imageObject) return
@@ -512,12 +452,6 @@ export class ThinkingGlassesInfoCard {
     if (Math.abs(w - this.imageSize.x) > 0.001 || Math.abs(h - this.imageSize.y) > 0.001) {
       this.imageSize = new vec2(w, h)
       rect.size = this.imageSize
-      const collider = this.imageObject.getComponent("Physics.ColliderComponent") as ColliderComponent | null
-      if (collider) {
-        const box = Shape.createBoxShape()
-        box.size = new vec3(w, h, 0.4)
-        collider.shape = box
-      }
     }
     const image = c.image ?? null
     if (image && image !== this.shownImage) {
@@ -526,27 +460,6 @@ export class ThinkingGlassesInfoCard {
       rect.texture = image
       rect.textureMode = "Stretch"
       rect.useTexture = true
-    }
-    if (this.markerObject) {
-      const m = c.marker ?? null
-      this.markerObject.enabled = m !== null
-      if (m) {
-        this.markerObject.getTransform().setLocalPosition(new vec3((m.u - 0.5) * w, (m.v - 0.5) * h, 0.12))
-        const box = m.w !== undefined && m.h !== undefined
-        const size = box ? new vec2(Math.max(0.4, m.w! * w), Math.max(0.4, m.h! * h)) : new vec2(MARKER_SIZE, MARKER_SIZE)
-        if (this.markerEdges.length === 4 && (Math.abs(this.markerSize.x - size.x) > 0.001 || Math.abs(this.markerSize.y - size.y) > 0.001)) {
-          this.markerSize = size
-          const t = MARKER_EDGE
-          const place = (i: number, x: number, y: number, bw: number, bh: number) => {
-            this.markerEdges[i].size = new vec2(bw, bh)
-            this.markerEdges[i].getSceneObject().getTransform().setLocalPosition(new vec3(x, y, 0))
-          }
-          place(0, -(size.x - t) / 2, 0, t, size.y)
-          place(1, (size.x - t) / 2, 0, t, size.y)
-          place(2, 0, (size.y - t) / 2, size.x, t)
-          place(3, 0, -(size.y - t) / 2, size.x, t)
-        }
-      }
     }
   }
 
@@ -558,7 +471,7 @@ export class ThinkingGlassesInfoCard {
   private currentHeight(): number {
     const rows = Math.min(this.content.rows.length, this.maxRows)
     const buttons = Math.min((this.content.buttons ?? []).length, this.maxButtons) > 0
-    return this.heightFor(this.rowHeights.slice(0, rows), !!this.content.swatch, buttons, this.hasField && this.content.fieldHidden !== true)
+    return this.heightFor(this.rowHeights.slice(0, rows), buttons,this.hasField && this.content.fieldHidden !== true)
   }
 
   /**
@@ -630,14 +543,6 @@ export class ThinkingGlassesInfoCard {
     }
 
     this.renderImage()
-
-    const showSwatch = !!c.swatch
-    if (c.swatch) this.swatchRect.backgroundColor = new vec4(c.swatch.x, c.swatch.y, c.swatch.z, 1)
-    if (this.swatchShown !== showSwatch) {
-      this.swatchShown = showSwatch
-      this.swatchCell.enabled = showSwatch
-      layoutChanged = true
-    }
 
     const showField = this.hasField && c.fieldHidden !== true
     if (this.fieldRow && this.fieldShown !== showField) {

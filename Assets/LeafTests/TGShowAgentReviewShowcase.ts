@@ -2,19 +2,18 @@
  * Showcase, not a check: opens "Show the agent" on the Preview's simulated room and stops on
  * one step of it, with the view stepped up to the card (same direction, ~55 cm away) so it
  * can be read. Each run shows the next step (stored between runs):
- *   0 mark      the picture, nothing marked yet
- *   1 words     a box marked, the words typed, measurements shown
- *   2 review    "Send this to the parent agent?"
- *   3 handoff   the bridge's long "Claude is idle..." detail after Send
- *   4 waiting   a state this Lens may not know yet ("waiting"), shown neutrally
+ *   0 picture   the frozen picture, the empty words field, Send (disabled) and Retake
+ *   1 words     the words typed, Send ready
+ *   2 handoff   the bridge's long "Claude is idle..." detail after Send
+ *   3 waiting   a state this Lens may not know yet ("waiting"), shown neutrally
  * The next scenario run resets the Lens.
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
-import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
+import {sleep} from "Leaf.lspkg/Utils/common/Utils"
 import {CameraPin, TGInteractor, getMain} from "./ThinkingGlassesLeafHelpers"
-import {IDLE_DETAIL, SHOW_WORDS, openShowAgent, toReview} from "./TGShowAgentScenario"
+import {IDLE_DETAIL, SHOW_WORDS, openShowAgent, withWords} from "./TGShowAgentScenario"
 
-const STAGES = ["mark", "words", "review", "handoff", "waiting"]
+const STAGES = ["picture", "words", "handoff", "waiting"]
 const STAGE_KEY = "tg.showAgentStage"
 
 @component
@@ -29,24 +28,18 @@ export class ShowAgentReviewShowcase extends Scenario {
     const stage = STAGES[index]
     const show = main.getViews().getShowAgent()
 
-    if (stage === "mark") {
+    if (stage === "picture") {
       await openShowAgent()
-    } else if (stage === "words") {
-      await openShowAgent()
-      show.setBoxSize("M")
-      show.markAt(0.5, 0.3)
-      await waitUntil(() => show.getCard().getField() !== null, 3000, () => "field never initialised")
-      show.getCard().getField()!.simulateVoiceResult(SHOW_WORDS, true)
-      await sleep(1200)
     } else {
-      await toReview(interactor)
-      if (stage !== "review") {
-        await interactor.pinch("ShowAgentCardButton0")
+      await withWords()
+      await sleep(900)
+      if (stage !== "words") {
+        await interactor.pinch("ShowAgentCardButton0") // Send
         await sleep(300)
         const id = show.getInstructionId()
         const status = stage === "handoff"
           ? {state: "handoff", detail: IDLE_DETAIL}
-          : {state: "waiting", detail: "Saved. Claude gets it with the pictures when its next turn starts."}
+          : {state: "waiting", detail: "Saved. Claude gets it with the picture when its next turn starts."}
         main.injectEvent(JSON.stringify({type: "instruction_status", id: id, text: SHOW_WORDS, seq: 0, ...status}))
         await sleep(300)
       }
