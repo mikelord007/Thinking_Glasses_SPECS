@@ -50,7 +50,7 @@ interface PendingInstruction {
   kind: "ask" | "color";
   text: string;
   hex: string;
-  state: string; // sending | sent | queued | handoff | failed
+  state: string; // sending | sent | queued | waiting | handoff | failed, or a newer bridge's own state
   detail: string;
 }
 
@@ -306,9 +306,10 @@ export class ThinkingGlassesShowAgent {
     p.state = e.state;
     p.detail = e.detail || "";
     if (e.text) p.text = e.text;
-    if (e.state === "sent" || e.state === "queued") {
+    if (e.state === "sent" || e.state === "queued" || e.state === "waiting") {
       const what = p.kind === "color" ? p.hex + " as page background" : "your picture and question";
-      if (this.onBoardNote) this.onBoardNote((e.state === "sent" ? "Sent to the agent: " : "Queued for the agent: ") + what);
+      const how = e.state === "sent" ? "Sent to the agent: " : e.state === "queued" ? "Queued for the agent: " : "Saved for the agent: ";
+      if (this.onBoardNote) this.onBoardNote(how + what);
       // A page-colour change steps aside for the page; a question keeps its card so the answer's detail stays readable.
       if (e.state === "sent" && p.kind === "color" && this.opened && this.pending === p) this.sentTimer = SENT_HOLD_SEC;
     }
@@ -363,12 +364,15 @@ export class ThinkingGlassesShowAgent {
       const p = this.pending;
       fieldHidden = true;
       if (p) {
-        rows.push({ text: statusLine(p.state), accent: true });
+        const headline = statusLine(p.state);
+        // A state this Lens does not know is not a failure: say what the bridge said, plainly.
+        if (headline) rows.push({ text: headline, accent: true });
         rows.push({ text: "“" + p.text + "”" });
-        if (p.detail) rows.push({ text: p.detail, dim: true });
+        if (p.detail) rows.push({ text: p.detail, dim: !!headline });
+        else if (!headline) rows.push({ text: "Bridge status: " + p.state });
         if (p.state === "handoff") rows.push({ text: "Nothing left the glasses", dim: true });
       }
-      buttons = [{ id: "new", label: "New picture", disabled: !!p && p.state === "sending" }];
+      buttons = [{ id: "new", label: "Retake", disabled: !!p && p.state === "sending" }];
     }
 
     this.card.show({
@@ -471,6 +475,7 @@ function statusLine(state: string): string {
   if (state === "sending") return "Sending…";
   if (state === "sent") return "Sent to the parent agent";
   if (state === "queued") return "Queued: the agent gets it after its current turn";
+  if (state === "waiting") return "Saved: the agent gets it at the next opportunity";
   if (state === "handoff") return "Not sent. Type this in the agent's terminal:";
   if (state === "failed") return "The agent did not take it";
   return "";

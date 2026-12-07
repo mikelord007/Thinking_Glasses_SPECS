@@ -227,8 +227,12 @@ export interface ArchitectureEvent extends BaseEvent {
 export interface InstructionStatusEvent extends BaseEvent {
   type: "instruction_status";
   id: string;
-  /** sent: the agent has it; queued: it gets it when its turn ends; handoff: type it in the terminal; failed. */
-  state: "sent" | "queued" | "handoff" | "failed";
+  /**
+   * sent: the agent has it; queued: it gets it when its turn ends; waiting: saved, delivered
+   * at the next opportunity; handoff: type it in the terminal; failed. Any other state a newer
+   * bridge reports is passed through and shown neutrally with its detail.
+   */
+  state: string;
   text: string;
   detail: string;
 }
@@ -665,7 +669,7 @@ function parseEventBody(m: any): FeedEvent | null {
       const st = str(m.state);
       return {
         type: "instruction_status", seq, id: str(m.id),
-        state: st === "sent" || st === "queued" || st === "handoff" ? st : "failed",
+        state: st || "failed",
         text: str(m.text), detail: str(m.detail),
       };
     }

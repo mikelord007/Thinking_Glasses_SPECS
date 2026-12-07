@@ -11,7 +11,8 @@
 // @component): the owner creates it after OnStart and keeps the reference.
 //
 // Layout (cm), one Column hanging from the top of a fixed-size canvas; the plate is only
-// as tall as the rows shown.
+// as tall as the rows shown. Every text row wraps at one size (never shrinks): a long line
+// takes up to `rowLines` lines and the card grows to fit them.
 
 import {CanvasController} from "UIKit.lspkg/Scripts/Utility/CanvasController"
 import {TextInputField} from "UIKit.lspkg/Scripts/Components/TextInputField/TextInputField"
@@ -43,6 +44,41 @@ export interface InfoRow {
   accent?: boolean
   /** Dimmer: secondary detail. */
   dim?: boolean
+}
+
+/** Rough wrapped line count of `text` in a box `widthCm` wide at an em size of `emCm`. */
+export function estimateLines(text: string, widthCm: number, emCm: number): number {
+  if (!text) return 1
+  // Average advance of the system font, slightly generous so a line is never under-counted.
+  const advance = (ch: string): number => {
+    if (ch === " ") return 0.28
+    if ("ilI.,:;'|!".indexOf(ch) >= 0) return 0.3
+    if ("mwMW@%".indexOf(ch) >= 0) return 0.86
+    if (ch >= "A" && ch <= "Z") return 0.66
+    if (ch >= "0" && ch <= "9") return 0.58
+    return 0.54
+  }
+  const words = text.split(" ")
+  let lines = 1
+  let x = 0
+  const space = advance(" ") * emCm
+  for (let i = 0; i < words.length; i++) {
+    let w = 0
+    for (let k = 0; k < words[i].length; k++) w += advance(words[i][k]) * emCm
+    const need = x > 0 ? x + space + w : w
+    if (need <= widthCm || x === 0) {
+      x = need
+      // A single word wider than the line breaks across lines.
+      while (x > widthCm) {
+        lines++
+        x -= widthCm
+      }
+    } else {
+      lines++
+      x = w
+    }
+  }
+  return lines
 }
 
 export interface InfoButton {
@@ -78,14 +114,20 @@ export interface InfoCardOptions {
   image?: {height: number; pinchable?: boolean}
   /** Adds a one-line text field (microphone + keyboard) above the buttons. */
   field?: {placeholder: string}
+  /** Most lines one text row wraps onto (default 3); longer text is cut at the last line. */
+  rowLines?: number
 }
 
-const PAD_X = 0.8
-const PAD_Y = 0.6
+/** Inset of everything from the card's sides, top and bottom edges. */
+const PAD_X = 1.2
+const PAD_TOP = 0.9
+const PAD_BOTTOM = 1.3
 const GAP = 0.3
 const HEADER_H = 2.6
 const CLOSE_SIZE = 2.6
 const ROW_H = 1.5
+/** Each further wrapped line of a row adds this much (Caption line pitch at reading distance). */
+const LINE_H = 0.9
 const SWATCH_H = 3.2
 const BUTTON_H = 3.0
 const FIELD_H = 3.0
@@ -111,6 +153,8 @@ export class ThinkingGlassesInfoCard {
   private readonly width: number
   private readonly inner: number
   private readonly maxRows: number
+  private readonly rowLines: number
+  private readonly rowEm: number
   private readonly maxButtons: number
   private readonly maxHeight: number
   private readonly viewDistance: number
@@ -125,6 +169,8 @@ export class ThinkingGlassesInfoCard {
   private rowTexts: Text[] = []
   private rowObjects: SceneObject[] = []
   private rowShown: boolean[] = []
+  private rowItems: FlexItem[] = []
+  private rowHeights: number[] = []
   private swatchCell: SceneObject
   private swatchRect: RoundedRectangle
   private swatchShown = true
@@ -158,9 +204,13 @@ export class ThinkingGlassesInfoCard {
     this.width = opts.width
     this.inner = opts.width - PAD_X * 2
     this.maxRows = Math.max(1, opts.rows)
+    this.rowLines = Math.max(1, opts.rowLines ?? 3)
     this.maxButtons = Math.max(0, opts.buttons)
     this.viewDistance = opts.viewDistanceCm ?? 80
-    this.maxHeight = this.heightFor(this.maxRows, true, this.maxButtons > 0, this.hasField)
+    this.rowEm = roleSize("Caption", this.viewDistance) / 43.886
+    const tallRows: number[] = []
+    for (let i = 0; i < this.maxRows; i++) tallRows.push(rowHeight(this.rowLines))
+    this.maxHeight = this.heightFor(tallRows, true, this.maxButtons > 0, this.hasField)
 
     const root = global.scene.createSceneObject(name)
     root.setParent(parent)
@@ -180,11 +230,12 @@ export class ThinkingGlassesInfoCard {
     const columnObject = flexColumn(host, this.width, this.maxHeight, {
       gap: GAP,
       padX: PAD_X,
-      padY: PAD_Y,
+      padY: PAD_TOP,
       justify: FlexJustify.Start,
       align: FlexAlign.Stretch
     })
     this.column = columnObject.getComponent(FlexLayout.getTypeName()) as FlexLayout
+    this.column.paddingBottom = PAD_BOTTOM
 
     // Header: title + close.
     const header = flexRow(columnObject, this.inner, HEADER_H, {gap: GAP, justify: FlexJustify.Start, align: FlexAlign.Center})
@@ -250,8 +301,14 @@ export class ThinkingGlassesInfoCard {
       const t = dynamicText(columnObject, "", "Caption", this.inner, ROW_H, TEXT_PRIMARY)
       applyTextRole(t, "Caption", this.viewDistance)
       t.horizontalAlignment = HorizontalAlignment.Left
-      t.horizontalOverflow = HorizontalOverflow.Shrink
+      // Wrap at one size; never shrink a long line into unreadable small print.
+      t.horizontalOverflow = HorizontalOverflow.Wrap
+      t.verticalOverflow = VerticalOverflow.Truncate
       t.getSceneObject().name = name + "Row" + i
+      const item = t.getSceneObject().getComponent(FlexItem.getTypeName()) as FlexItem
+      item.flexShrink = 0
+      this.rowItems.push(item)
+      this.rowHeights.push(ROW_H)
       this.rowTexts.push(t)
       this.rowObjects.push(t.getSceneObject())
       this.rowShown.push(true)
@@ -407,10 +464,13 @@ export class ThinkingGlassesInfoCard {
     if (this.onFieldChanged) this.onFieldChanged(this.getFieldText())
   }
 
-  private heightFor(rows: number, swatch: boolean, buttons: boolean, field: boolean): number {
+  private heightFor(rowHeights: number[], swatch: boolean, buttons: boolean, field: boolean): number {
     const image = this.imageH > 0
+    const rows = rowHeights.length
+    let rowsH = 0
+    for (let i = 0; i < rows; i++) rowsH += rowHeights[i]
     const cells = 1 + rows + (swatch ? 1 : 0) + (buttons ? 1 : 0) + (image ? 1 : 0) + (field ? 1 : 0)
-    return PAD_Y * 2 + HEADER_H + rows * ROW_H + (swatch ? SWATCH_H : 0) + (buttons ? BUTTON_H : 0) +
+    return PAD_TOP + PAD_BOTTOM + HEADER_H + rowsH + (swatch ? SWATCH_H : 0) + (buttons ? BUTTON_H : 0) +
       (image ? this.imageH : 0) + (field ? FIELD_H : 0) + GAP * (cells - 1)
   }
 
@@ -470,7 +530,35 @@ export class ThinkingGlassesInfoCard {
   private currentHeight(): number {
     const rows = Math.min(this.content.rows.length, this.maxRows)
     const buttons = Math.min((this.content.buttons ?? []).length, this.maxButtons) > 0
-    return this.heightFor(rows, !!this.content.swatch, buttons, this.hasField && this.content.fieldHidden !== true)
+    return this.heightFor(this.rowHeights.slice(0, rows), !!this.content.swatch, buttons, this.hasField && this.content.fieldHidden !== true)
+  }
+
+  /**
+   * Lines a row's text takes, capped at the card's row limit: measured from the laid-out text
+   * (one highlight rect per visual line) when the text engine has laid it out, else estimated.
+   */
+  private linesFor(t: Text, text: string): number {
+    let measured = 0
+    try {
+      const rects = text ? t.getHighlightRects(0, text.length) : []
+      const ys: number[] = []
+      for (let i = 0; i < rects.length; i++) {
+        const y = rects[i].getCenter().y
+        if (!ys.some((v) => Math.abs(v - y) < LINE_H * 0.3)) ys.push(y)
+      }
+      measured = ys.length
+    } catch (e) {
+      measured = 0
+    }
+    const lines = measured > 0 ? measured : estimateLines(text, this.inner, this.rowEm)
+    return Math.min(this.rowLines, Math.max(1, lines))
+  }
+
+  /** Test surface: how many lines each shown row was given. */
+  getRowLineCounts(): number[] {
+    const out: number[] = []
+    for (let i = 0; i < Math.min(this.content.rows.length, this.maxRows); i++) out.push(Math.round((this.rowHeights[i] - ROW_H) / LINE_H) + 1)
+    return out
   }
 
   private inheritLayer(parent: SceneObject, layer: LayerSet): void {
@@ -494,6 +582,17 @@ export class ThinkingGlassesInfoCard {
       if (row) {
         this.rowTexts[i].text = row.text
         this.rowTexts[i].textFill.color = row.accent ? ACCENT_AMBER : row.dim ? TEXT_SECONDARY : TEXT_PRIMARY
+        // Lay the text out in the tallest box first so every line can be measured.
+        const tall = rowHeight(this.rowLines)
+        this.rowTexts[i].layoutRect = Rect.create(-this.inner / 2, this.inner / 2, -tall / 2, tall / 2)
+        const h = rowHeight(this.linesFor(this.rowTexts[i], row.text))
+        this.rowTexts[i].layoutRect = Rect.create(-this.inner / 2, this.inner / 2, -h / 2, h / 2)
+        if (Math.abs(h - this.rowHeights[i]) > 0.001) {
+          this.rowHeights[i] = h
+          this.rowTexts[i].layoutRect = Rect.create(-this.inner / 2, this.inner / 2, -h / 2, h / 2)
+          this.rowItems[i].overrideHeight = h
+          layoutChanged = true
+        }
       }
       if (this.rowShown[i] !== visible) {
         this.rowShown[i] = visible
@@ -548,4 +647,9 @@ export class ThinkingGlassesInfoCard {
 
     if (this.root.enabled !== this.open) this.root.enabled = this.open
   }
+}
+
+/** Height of a text row of `lines` lines. */
+function rowHeight(lines: number): number {
+  return ROW_H + (Math.max(1, lines) - 1) * LINE_H
 }

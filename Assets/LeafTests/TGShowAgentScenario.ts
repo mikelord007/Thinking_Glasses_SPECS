@@ -6,7 +6,9 @@
  *  - the wearer's own words, then Review shows words, measurements and what picture goes;
  *  - Send builds one `instruction` with the whole frame and the marked part as JPEG and an
  *    honest context (source "preview", the simulated-room note, only measured fields);
- *  - no companion: an honest handoff; a status from the bridge shows its detail.
+ *  - no companion: an honest handoff; a status from the bridge shows its detail, wrapped at the
+ *    size of the other lines (a long one takes several lines, never small print);
+ *  - a state this Lens does not know (e.g. "waiting") is shown neutrally with its detail.
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
@@ -15,15 +17,27 @@ import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHe
 import {InstructionAttachment, InstructionMessage} from "../Scripts/ThinkingGlassesProtocol"
 import {ThinkingGlassesShowAgent} from "../Scripts/ThinkingGlassesShowAgent"
 
-const WORDS = "What is this surface made of, and is its colour close to our page background?"
+export const SHOW_WORDS = "What is this surface made of, and is its colour close to our page background?"
+const WORDS = SHOW_WORDS
+/** What the bridge says when an idle Claude session cannot take an instruction. */
+export const IDLE_DETAIL =
+  "Claude is idle and cannot be started from here. Type it in the terminal. The pictures and measurements were not passed on."
 
-/** Open the card, mark the ground just below the middle, say the words, go to Review. */
-export async function toReview(interactor: TGInteractor): Promise<ThinkingGlassesShowAgent> {
+/** Open the Show-the-agent card (its menu entry's action) and wait for the picture. */
+export async function openShowAgent(): Promise<ThinkingGlassesShowAgent> {
   const main = getMain()
   await waitForMainStarted(main)
   const show = main.getViews().getShowAgent()
-  await interactor.pinch("DockShowAgent")
+  if (!show.isOpen()) main.getViews().toggle("show")
   await waitUntil(() => show.isPictureReady(), 5000, () => `no picture (rows: ${show.getRows().join(" | ")})`)
+  // Let the depth and world-query sessions the card starts settle, as a person's first look would.
+  await sleep(600)
+  return show
+}
+
+/** Open the card, mark the ground just below the middle, say the words, go to Review. */
+export async function toReview(interactor: TGInteractor): Promise<ThinkingGlassesShowAgent> {
+  const show = await openShowAgent()
   show.setBoxSize("M")
   show.markAt(0.5, 0.3)
   await waitUntil(() => {
@@ -114,6 +128,30 @@ export class TGShowAgentScenario extends Scenario {
     expect(rows.indexOf("Sent to the parent agent") >= 0 && rows.indexOf("Delivered to Claude with 2 pictures") >= 0, `status and detail shown (${rows})`).toBe(true)
     await sleep(3200)
     expect(show.isOpen(), "a question keeps its card open so the detail stays readable").toBe(true)
+
+    // --- A long detail wraps onto lines at the same size; the card grows to hold it -------------------
+    const card = show.getCard()
+    const heightBefore = card.getRowLineCounts().reduce((a, b) => a + b, 0)
+    getMain().injectEvent(JSON.stringify({type: "instruction_status", id: msg.id, state: "handoff", text: WORDS, detail: IDLE_DETAIL, seq: 0}))
+    await sleep(200)
+    rows = show.getRows().join(" | ")
+    const detailRow = show.getRows().indexOf(IDLE_DETAIL)
+    expect(detailRow >= 0, `the whole detail is on the card (${rows})`).toBe(true)
+    const lines = card.getRowLineCounts()
+    expect(lines[detailRow] >= 2, `the long detail wraps onto lines (${lines.join(",")})`).toBe(true)
+    expect(lines.reduce((a, b) => a + b, 0) > heightBefore, "the card grew for it").toBe(true)
+
+    // --- A state this Lens does not know is not a failure ------------------------------------------------
+    getMain().injectEvent(JSON.stringify({type: "instruction_status", id: msg.id, state: "waiting", text: WORDS, detail: "Saved. Claude gets it when its next turn starts.", seq: 0}))
+    await sleep(200)
+    rows = show.getRows().join(" | ")
+    expect(show.getInstructionState(), "the bridge's state is kept").toBe("waiting")
+    expect(rows.indexOf("Saved. Claude gets it") >= 0 && rows.indexOf("did not take it") < 0, `waiting shows its detail, not a failure (${rows})`).toBe(true)
+    getMain().injectEvent(JSON.stringify({type: "instruction_status", id: msg.id, state: "parked", text: WORDS, detail: "Parked until the session is back.", seq: 0}))
+    await sleep(200)
+    rows = show.getRows().join(" | ")
+    expect(show.getInstructionState(), "an unknown state is kept").toBe("parked")
+    expect(rows.indexOf("Parked until the session is back.") >= 0 && rows.indexOf("did not take it") < 0, `an unknown state shows its detail neutrally (${rows})`).toBe(true)
     print("[TG-LEAF] c14 done")
   }
 }
