@@ -173,6 +173,8 @@ export const MENU_SIDE_BUTTONS = ["show", "session"]
 export async function pinchMenu(interactor: TGInteractor, id: string): Promise<void> {
   const menu = getMain().getMenu()
   if (MENU_SIDE_BUTTONS.indexOf(id) >= 0) {
+    // The side buttons hide while the wheel is open: close it first.
+    if (menu.isOpen()) await interactor.pinch("MenuLauncher")
     await interactor.pinch(MENU_ENTRY[id])
     return
   }

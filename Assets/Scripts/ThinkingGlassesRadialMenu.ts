@@ -2,7 +2,7 @@
  * ThinkingGlassesRadialMenu - the head-locked menu that replaces the desk dashboard and dock.
  *
  * Closed, it is one small launcher at the bottom centre of the SPECS display (a visible
- * 2.4 cm disc inside a 4 cm invisible hit area), flanked by two always-visible round buttons:
+ * 2.4 cm disc inside a 4 cm invisible hit area), flanked by two round buttons (hidden while the wheel is open):
  * Show agent on its left and Session on its right (one pinch each, no wheel needed).
  * Opening the launcher takes its own pinch; the wheel then fans upward: five round icon
  * buttons on a half circle centred on the launcher, each labelled above, from Web on the left
@@ -44,7 +44,7 @@ const ENTRIES: { id: MenuEntryId; label: string; name: string; icon: Texture }[]
   { id: "settings", label: "Settings", name: "MenuSettings", icon: requireAsset("../Icons/settings.png") as Texture },
 ];
 
-/** The two always-visible buttons beside the launcher: Show agent on the left, Session on the right. */
+/** The two buttons beside the launcher: Show agent on the left, Session on the right. */
 const SIDES: { id: MenuEntryId; label: string; name: string; icon: Texture; side: number }[] = [
   { id: "show", label: "Show agent", name: "MenuShowAgent", icon: requireAsset("../Icons/photo_camera.png") as Texture, side: -1 },
   { id: "session", label: "Session", name: "MenuSession", icon: requireAsset("../Icons/play_circle.png") as Texture, side: 1 },
@@ -115,6 +115,8 @@ export class ThinkingGlassesRadialMenu {
   private watched = new Set<Interactor>();
 
   private open = false;
+  /** The side buttons' holders: hidden (and not pinchable) while the wheel is open. */
+  private sideHolders: SceneObject[] = [];
   private sessionOpen = false;
   /** Time the wheel opened: a pinch has to start after it to select anything. */
   private openedAt = -1;
@@ -198,7 +200,7 @@ export class ThinkingGlassesRadialMenu {
     }
     this.wheel.enabled = false;
 
-    // The two side buttons, always visible, level with the launcher; label below each.
+    // The two side buttons (hidden while the wheel is open), level with the launcher; label below each.
     for (const side of SIDES) {
       const x = LAUNCHER.x + side.side * SIDE_OFFSET_CM;
       const holder = obj(host, side.name + "Holder");
@@ -235,6 +237,7 @@ export class ThinkingGlassesRadialMenu {
       });
       b.button.initialize();
       this.sides.push(entry);
+      this.sideHolders.push(holder);
     }
 
     // The Session card: mode, connection, Start Replay / Go Live.
@@ -282,6 +285,7 @@ export class ThinkingGlassesRadialMenu {
     this.setHighlighted("");
     this.renderEntries();
     this.wheel.enabled = true;
+    this.setSidesVisible(false);
   }
 
   close(): void {
@@ -289,6 +293,7 @@ export class ThinkingGlassesRadialMenu {
     this.armed = {};
     this.setHighlighted("");
     this.wheel.enabled = false;
+    this.setSidesVisible(true);
     this.setSessionOpen(false);
   }
 
@@ -425,6 +430,12 @@ export class ThinkingGlassesRadialMenu {
     this.armed = {};
     this.setHighlighted("");
     this.wheel.enabled = false;
+    this.setSidesVisible(true);
+  }
+
+  /** The side buttons and their captions give the row to the wheel while it is open. */
+  private setSidesVisible(on: boolean): void {
+    for (const h of this.sideHolders) if (!isNull(h)) h.enabled = on;
   }
 
   // ---- Selection ------------------------------------------------------------------------
