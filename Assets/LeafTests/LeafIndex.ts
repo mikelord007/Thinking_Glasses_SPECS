@@ -29,6 +29,8 @@ import {TGMenuShowcaseScenario} from "./TGMenuShowcaseScenario"
 import {TGTalkToAgentScenario} from "./TGTalkToAgentScenario"
 import {TGTalkShowcaseScenario} from "./TGTalkShowcaseScenario"
 import {TGPedestalHandleScenario} from "./TGPedestalHandleScenario"
+import {TGArchitectureModelScenario} from "./TGArchitectureModelScenario"
+import {TGArchitectureShowcaseScenario} from "./TGArchitectureShowcaseScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -54,6 +56,7 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c16-radial-menu", typename: TGRadialMenuScenario.getTypeName()},
     {id: "c18-talk-to-agent", typename: TGTalkToAgentScenario.getTypeName()},
     {id: "c19-pedestal-handle", typename: TGPedestalHandleScenario.getTypeName()},
+    {id: "c17-architecture-model", typename: TGArchitectureModelScenario.getTypeName()},
     {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
     {id: "live-pedestal", typename: TGLivePedestalScenario.getTypeName()},
     {id: "live-show-agent", typename: TGLiveShowAgentScenario.getTypeName()},
@@ -63,5 +66,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "show-layout", typename: TGLayoutShowcaseScenario.getTypeName()},
     {id: "show-menu", typename: TGMenuShowcaseScenario.getTypeName()},
     {id: "show-talk", typename: TGTalkShowcaseScenario.getTypeName()},
+    {id: "show-architecture", typename: TGArchitectureShowcaseScenario.getTypeName()},
   ]
 }

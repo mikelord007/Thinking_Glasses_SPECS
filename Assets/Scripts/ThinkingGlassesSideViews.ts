@@ -19,7 +19,7 @@ import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
 import { ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { ThinkingGlassesGitRailway } from "./ThinkingGlassesGitRailway";
-import { ThinkingGlassesArchitectureOverlay } from "./ThinkingGlassesArchitectureOverlay";
+import { ThinkingGlassesArchitectureView } from "./ThinkingGlassesArchitectureView"; // [arch-model]
 import { sameColor } from "./ThinkingGlassesColorSampler";
 import { ThinkingGlassesShowAgent } from "./ThinkingGlassesShowAgent";
 import { ExitOutcome, SoundMode, ThinkingGlassesEffects } from "./ThinkingGlassesEffects";
@@ -67,12 +67,14 @@ export interface SideViewDeps {
 export class ThinkingGlassesSideViews {
   /** A setting changed (also called once at start with the stored values). */
   onSettingsChanged: ((settings: Settings) => void) | null = null;
+  /** [arch-model] The Architecture view opened (true) or closed (false). */
+  onArchitectureChanged: ((active: boolean) => void) | null = null;
 
   private deps: SideViewDeps;
   private board: ThinkingGlassesInfoCard;
   private show: ThinkingGlassesShowAgent;
   private railway: ThinkingGlassesGitRailway;
-  private overlay: ThinkingGlassesArchitectureOverlay;
+  private architecture: ThinkingGlassesArchitectureView; // [arch-model]
   private pedestal: ThinkingGlassesPedestal;
   private commitMarks: SceneObject | null = null;
   private commitMarkCount: number = 0;
@@ -124,12 +126,23 @@ export class ThinkingGlassesSideViews {
     this.railway = new ThinkingGlassesGitRailway(deps.cityRoot, deps.material);
     this.railway.onStationPinched = (sha) => this.selectCommit(this.railway.getSelected() === sha ? "" : sha);
 
-    this.overlay = new ThinkingGlassesArchitectureOverlay(deps.cityRoot, deps.material);
-    this.overlay.setResolver((districtId) => {
-      const d = this.deps.state.getDistrict(districtId);
-      const top = this.deps.city.getDistrictLabelLocal(districtId);
-      return d && top ? { top: top, name: d.name } : null;
+    // [arch-model] begin: the Architecture view (replaces the old ring/arrow overlay).
+    this.architecture = new ThinkingGlassesArchitectureView({
+      cityRoot: deps.cityRoot, uiRoot: deps.uiRoot, material: deps.material, camera: deps.camera,
+      toWorld: (local) => this.deps.city.localToWorld(local),
+      district: (districtId) => {
+        const d = this.deps.state.getDistrict(districtId);
+        return d ? { name: d.name, path: d.path, fileCount: d.files.length } : null;
+      },
+      repoName: () => {
+        const s = this.deps.state.getSession();
+        return s ? s.repo : "";
+      },
+      pendingQuestion: () => this.pendingQuestion(),
+      isLive: () => this.deps.isLive(),
     });
+    this.architecture.onBack = () => this.setArchitectureActive(false);
+    // [arch-model] end
     this.effects = new ThinkingGlassesEffects(deps.cityRoot, deps.material);
     this.pedestal = new ThinkingGlassesPedestal({
       cityRoot: deps.cityRoot, uiRoot: deps.uiRoot, material: deps.material, camera: deps.camera,
@@ -177,7 +190,7 @@ export class ThinkingGlassesSideViews {
 
   /** The city was rebuilt or changed shape: positions the views depend on may have moved. */
   cityChanged(): void {
-    this.overlay.refresh();
+    this.architecture.refreshNames(); // [arch-model]
     if (this.railway.getSelected()) this.drawCommitMarks(this.railway.getSelected());
   }
 
@@ -191,9 +204,8 @@ export class ThinkingGlassesSideViews {
     this.show.reset();
     this.selectCommit("");
     this.railway.setGraph({ type: "git_graph", seq: 0, state: "no-git", branch: "", detached: false, truncated: false, lanes: 1, commits: [] });
-    this.overlay.setEdges([]);
+    this.architecture.setData(null); // [arch-model] (stays open if it was: it shows "waiting")
     this.pedestal.reset();
-    this.overlay.selectDistrict("");
     this.effects.clear();
     this.opLog = [];
     this.renderBoard();
@@ -202,7 +214,7 @@ export class ThinkingGlassesSideViews {
   update(dt: number): void {
     const camera = this.deps.camera.getTransform().getWorldPosition();
     this.railway.update(dt, camera);
-    this.overlay.update(dt, camera);
+    this.architecture.update(dt, camera); // [arch-model]
     this.effects.update(dt, camera);
     this.pedestal.update(dt);
     this.show.update(dt);
@@ -215,17 +227,23 @@ export class ThinkingGlassesSideViews {
     else if (view === "show") {
       if (this.show.isOpen()) this.show.close();
       else this.openShow();
-    } else if (view === "git") this.setRailwayVisible(!this.railway.isVisible());
-    else if (view === "architecture") this.setArchitectureActive(!this.overlay.isActive());
+    } else if (view === "git") {
+      // [arch-model] the railway and the 3D model live in the city: show the city first.
+      if (this.architecture.isActive()) this.setArchitectureActive(false);
+      this.setRailwayVisible(!this.railway.isVisible());
+    } else if (view === "architecture") this.setArchitectureActive(!this.architecture.isActive());
     else if (view === "settings") this.setSettingsOpen(!this.settingsOpen);
-    else if (view === "model") this.setPedestalOpen(!this.pedestal.isOpen());
+    else if (view === "model") {
+      if (this.architecture.isActive()) this.setArchitectureActive(false); // [arch-model]
+      this.setPedestalOpen(!this.pedestal.isOpen());
+    }
   }
 
   isViewOn(view: SideViewId): boolean {
     if (view === "web") return this.boardOpen;
     if (view === "show") return this.show.isOpen();
     if (view === "git") return this.railway.isVisible();
-    if (view === "architecture") return this.overlay.isActive();
+    if (view === "architecture") return this.architecture.isActive(); // [arch-model]
     if (view === "model") return this.pedestal.isOpen();
     return this.settingsOpen;
   }
@@ -377,23 +395,35 @@ export class ThinkingGlassesSideViews {
 
   // ---- Architecture ------------------------------------------------------------------
 
+  // [arch-model] begin: Architecture replaces the city with the model while open.
   private onArchitecture(e: ArchitectureEvent): void {
-    this.overlay.setEdges(e.edges);
+    this.architecture.setData(e);
   }
 
   private setArchitectureActive(active: boolean): void {
-    this.overlay.setActive(active);
-    if (!active) this.overlay.selectDistrict("");
+    if (active === this.architecture.isActive()) return;
+    // The 3D model's plate would float over the board: put it away (the railway is hidden with the city).
+    if (active && this.pedestal.isOpen()) this.pedestal.setOpen(false);
+    this.architecture.setActive(active);
+    if (this.onArchitectureChanged) this.onArchitectureChanged(active);
   }
 
   isArchitectureActive(): boolean {
-    return this.overlay.isActive();
+    return this.architecture.isActive();
   }
 
-  /** While Architecture is on, choosing a district shows its links (again: clears them). */
-  chooseDistrict(districtId: string): void {
-    this.overlay.selectDistrict(this.overlay.getSelectedDistrict() === districtId ? "" : districtId);
+  /** The first agent waiting for an answer, as a short phrase ("" when none). */
+  private pendingQuestion(): string {
+    const requests = this.deps.state.getRequests();
+    for (let i = 0; i < requests.length; i++) {
+      const r = requests[i];
+      if (r.status !== "pending" && r.status !== "open") continue;
+      const a = r.ownerAgentId ? this.deps.state.getAgent(r.ownerAgentId) : null;
+      return (a && a.label ? a.label : "An agent") + " asks";
+    }
+    return "";
   }
+  // [arch-model] end
 
   // ---- Event animations ----------------------------------------------------------------
 
@@ -520,8 +550,9 @@ export class ThinkingGlassesSideViews {
   getCommitMarkCount(): number {
     return this.commitMarkCount;
   }
-  getOverlay(): ThinkingGlassesArchitectureOverlay {
-    return this.overlay;
+  /** [arch-model] The Architecture view (the model that replaces the city while open). */
+  getArchitecture(): ThinkingGlassesArchitectureView {
+    return this.architecture;
   }
   getPedestal(): ThinkingGlassesPedestal {
     return this.pedestal;

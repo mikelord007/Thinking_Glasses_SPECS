@@ -535,6 +535,11 @@ export class ThinkingGlassesInfoCard {
     }
   }
 
+  /** Height (cm) of the card as currently shown. */
+  getHeightCm(): number {
+    return this.currentHeight()
+  }
+
   private currentHeight(): number {
     const rows = Math.min(this.content.rows.length, this.maxRows)
     const buttons = Math.min((this.content.buttons ?? []).length, this.maxButtons) > 0

@@ -2,15 +2,17 @@
  * The git railway and the architecture links, from injected companion events:
  *  - Git shows one station per commit, a merge as two incoming tracks, and branch signs;
  *  - pinching a station marks the buildings that commit changed in the city; again clears;
- *  - Architecture marks the districts that have relations; choosing a district shows at most
- *    two labelled links (a verified import and a folder relation read differently) and does
- *    not open the district; a district without relations says so;
- *  - with Architecture off, a district pinch opens the district as before.
+ *  - Architecture from a bridge that sends only `edges` (v1): the city steps aside for a plain
+ *    model of the folders with relations, imports and folder nesting read differently, a note
+ *    says this bridge only reports imports; a part's card lists its links, a link's card the
+ *    bridge's example; nothing is invented (docs has no relation and is not drawn);
+ *  - Back returns to the same city: the railway still on, a district pinch opens the district.
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
 import {TGInteractor, getMain, waitForMainStarted, pinchMenu} from "./ThinkingGlassesLeafHelpers"
+import {ArchitectureNames} from "../Scripts/ThinkingGlassesArchitectureView"
 
 const file = (path: string, plot: number) => ({path: path, name: path.split("/").pop(), plot: plot, tier: 2, lines: 40})
 
@@ -74,45 +76,41 @@ export class TGGitAndArchitectureScenario extends Scenario {
     expect(railway.getSelected(), "pinching the station again clears it").toBe("")
     expect(views.getCommitMarkCount(), "and its marks").toBe(0)
 
-    // --- Architecture -----------------------------------------------------------------------------
-    const overlay = views.getOverlay()
+    // --- Architecture (this bridge sent only v1 `edges`) ------------------------------------------
+    const arch = views.getArchitecture()
     await pinchMenu(interactor, "architecture")
-    await waitUntil(() => overlay.isActive(), 2000, () => "architecture did not turn on")
-    expect(overlay.getHintDistricts().slice().sort().join(","), "districts with relations are marked, the others are not").toBe("lib,root,test,web,web-src")
+    await waitUntil(() => arch.isSettled(), 3000, () => "architecture did not open")
+    expect(arch.isCityHidden(), "the city steps aside").toBe(true)
+    expect(arch.isFallback(), "edges only: the plain fallback").toBe(true)
+    expect(arch.getComponentIds().slice().sort().join(","), "every folder with a relation is a part, docs (none) is not").toBe("lib,root,test,web,web-src")
+    expect(arch.getNoteText().indexOf("This bridge only reports imports") === 0, `honest note (${arch.getNoteText()})`).toBe(true)
+    const v1Labels = arch.getVisibleLinkLabels().slice().sort().join(",")
+    expect(v1Labels, "imports and folder nesting read differently").toBe("imports,imports,is inside")
 
-    await interactor.pinch("Pick", "District_web-src")
-    await waitUntil(() => overlay.getSelectedDistrict() === "web-src", 2000, () => "district was not chosen")
-    expect(main.getOpenDetail(), "choosing a district for its links does not open it").toBe("none")
-    const links = overlay.getShownLinks()
-    expect(links.length, "web/src has two relations").toBe(2)
-    expect(links[0].kind + ":" + links[0].label, "the verified import comes first").toBe("import:used by Test")
-    expect(links[1].kind + ":" + links[1].label, "the folder relation reads differently").toBe("folder:inside Web")
+    await interactor.pinch(ArchitectureNames.componentPrefix + "web-src")
+    await waitUntil(() => arch.getSelectedComponent() === "web-src", 2000, () => "web/src was not selected")
+    const rows = arch.getCardRows().join(" | ")
+    expect(rows.indexOf("In: imports (from Test)") >= 0, `web/src is imported by Test (${rows})`).toBe(true)
+    expect(rows.indexOf("Out: is inside (to Web)") >= 0, `web/src is inside Web (${rows})`).toBe(true)
+    expect(main.getOpenDetail(), "inspecting a part opens nothing in the city").toBe("none")
 
-    await interactor.pinch("Pick", "District_docs")
-    await waitUntil(() => overlay.getSelectedDistrict() === "docs", 2000, () => "docs was not chosen")
-    expect(overlay.getShownLinks().length, "no relation is invented").toBe(0)
-    expect(overlay.getNoticeText(), "and the overlay says so").toBe("No verified links")
+    await interactor.pinch(ArchitectureNames.labelPrefix + "root>lib")
+    await waitUntil(() => arch.getSelectedLink() === "root>lib", 2000, () => "the link was not selected")
+    const ev = arch.getCardRows().join(" | ")
+    expect(ev.indexOf("server.js imports lib/static.js") >= 0, `the bridge's example backs the link (${ev})`).toBe(true)
 
-    await interactor.pinch("Pick", "District_root")
-    await sleep(300)
-    const rootLinks = overlay.getShownLinks()
-    expect(rootLinks.length === 1 && rootLinks[0].label === "imports Lib", `root imports lib (${rootLinks.map((l) => l.label).join(", ")})`).toBe(true)
-
-    // Off again: the layer goes, and a district pinch opens the district.
-    await pinchMenu(interactor, "architecture")
-    await waitUntil(() => !overlay.isActive(), 2000, () => "architecture did not turn off")
-    expect(overlay.getShownLinks().length, "links go with the layer").toBe(0)
+    // Back to city: the railway and its marks are where they were, a district pinch opens it.
+    await interactor.pinch(ArchitectureNames.back)
+    await waitUntil(() => !arch.isActive(), 2000, () => "Back did not return to the city")
+    expect(railway.isVisible(), "the railway is still on").toBe(true)
     await interactor.pinch("Pick", "District_web")
     await waitUntil(() => main.getOpenDetail() === "district:web", 3000, () => `district did not open (${main.getOpenDetail()})`)
-
-    // Leave the scene showing both layers at once: a chosen commit and a chosen district.
     await interactor.pinch("Pick", "District_web")
     await waitUntil(() => main.getOpenDetail() === "none", 3000, () => "district did not close")
-    await pinchMenu(interactor, "architecture")
-    await interactor.pinch("Pick", "District_web-src")
+
+    // Leave the scene with a chosen commit.
     await interactor.pinch("Pick", "Station_1392599")
     await sleep(400)
-    expect(overlay.getShownLinks().length, "links and commit marks can show together").toBe(2)
     expect(views.getCommitMarkCount(), "commit marks").toBe(4)
 
     print("[TG-LEAF] c9 done")

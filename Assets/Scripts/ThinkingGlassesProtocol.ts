@@ -219,9 +219,100 @@ export interface ArchitectureEdge {
   count: number;
   example: string;
 }
+/** A line a person can open: `file:line` and that line's text. `line` 0 = no line (a v1 example sentence). */
+export interface ArchEvidence {
+  file: string;
+  line: number;
+  excerpt: string;
+}
+/** Where a component's purpose came from: a line of a file, or how it was derived. */
+export interface ArchPurposeFrom {
+  file: string;
+  line: number;
+  excerpt: string;
+  /** Non-empty when no text says it (how it was derived instead). */
+  derived: string;
+  /** "agent" when the coding agent supplied it. */
+  by: string;
+}
+export type ArchTier = "primary" | "supporting" | "external";
+export interface ArchModule {
+  path: string;
+  name: string;
+  kind: "file" | "folder";
+  purpose: string;
+  /** Header line in `path` the purpose comes from, 0 when derived. */
+  purposeLine: number;
+  lines: number;
+  importedBy: number;
+  entry: boolean;
+  /** Connection ids whose evidence lies in this file. */
+  carries: string[];
+}
+export interface ArchComponent {
+  id: string;
+  name: string;
+  purpose: string;
+  purposeFrom: ArchPurposeFrom;
+  role: string;
+  tier: ArchTier;
+  external: boolean;
+  platform: string;
+  folders: string[];
+  files: string[];
+  filesTruncated: number;
+  districts: string[];
+  fileCount: number;
+  entryFiles: { path: string; why: string }[];
+  modules: ArchModule[];
+  moreModules: number;
+  incoming: string[];
+  outgoing: string[];
+  collapsedConnections: number;
+  evidence: ArchEvidence[];
+  /** "agent" when the coding agent renamed it or gave its purpose. */
+  basis: string;
+}
+export interface ArchConnection {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  kind: string;
+  basis: string;
+  /** 1..3 */
+  strength: number;
+  count: number;
+  prominent: boolean;
+  also: { kind: string; label: string; count: number }[];
+  evidence: ArchEvidence[];
+  labelBy: string;
+}
+export interface ArchLimits {
+  truncated: boolean;
+  components: { primary: number; supporting: number; external: number; foldedIntoOther: number };
+  connections: { total: number; shown: number; collapsed: number };
+  filesScanned: number;
+  filesTooLarge: number;
+  agentClaims: { applied: number; dropped: number };
+  notScanned: string;
+  bytesTrimmed: boolean;
+}
+/** The architecture model (`architecture` v2): a few named parts and labelled, evidence-backed links. */
+export interface ArchitectureModel {
+  version: number;
+  repo: string;
+  summary: string;
+  headline: string;
+  components: ArchComponent[];
+  connections: ArchConnection[];
+  limits: ArchLimits;
+}
 export interface ArchitectureEvent extends BaseEvent {
   type: "architecture";
   edges: ArchitectureEdge[];
+  /** The v2 model; null when the bridge only sent the legacy `edges` (v1). */
+  model: ArchitectureModel | null;
 }
 /** What became of an instruction the Lens sent. */
 export interface InstructionStatusEvent extends BaseEvent {
@@ -663,7 +754,7 @@ function parseEventBody(m: any): FeedEvent | null {
         if (!e || !str(e.from) || !str(e.to)) continue;
         edges.push({ from: str(e.from), to: str(e.to), kind: e.kind === "import" ? "import" : "folder", count: Math.max(1, int(e.count, 1)), example: str(e.example) });
       }
-      return { type: "architecture", seq, edges: edges };
+      return { type: "architecture", seq, edges: edges, model: parseArchitectureModel(m) };
     }
     case "instruction_status": {
       const st = str(m.state);
@@ -678,4 +769,162 @@ function parseEventBody(m: any): FeedEvent | null {
     default:
       return null;
   }
+}
+
+// ---- Architecture model (v2) ------------------------------------------------
+// Tolerant: anything missing gets a neutral default, anything unknown is
+// dropped, every list and string is capped. A frame without `version >= 2` or
+// without any usable component yields null (the Lens shows the v1 fallback).
+
+export const MAX_ARCH_COMPONENTS = 24;
+export const MAX_ARCH_CONNECTIONS = 16;
+const MAX_ARCH_MODULES = 10;
+const MAX_ARCH_EVIDENCE = 4;
+const MAX_ARCH_ENTRY = 4;
+const MAX_ARCH_LIST = 40;
+
+function cap(s: string, max: number): string {
+  return s.length > max ? s.substring(0, max - 1) + "…" : s;
+}
+
+function nonNeg(v: any): number {
+  return Math.max(0, int(v, 0));
+}
+
+function parseEvidence(v: any): ArchEvidence | null {
+  if (!v || typeof v !== "object") return null;
+  const file = str(v.file);
+  const excerpt = str(v.excerpt);
+  if (!file && !excerpt) return null;
+  return { file: cap(file, 160), line: nonNeg(v.line), excerpt: cap(excerpt, 160) };
+}
+
+function evidenceList(v: any): ArchEvidence[] {
+  const out: ArchEvidence[] = [];
+  if (!Array.isArray(v)) return out;
+  for (let i = 0; i < v.length && out.length < MAX_ARCH_EVIDENCE; i++) {
+    const e = parseEvidence(v[i]);
+    if (e) out.push(e);
+  }
+  return out;
+}
+
+function parsePurposeFrom(v: any): ArchPurposeFrom {
+  const o = v && typeof v === "object" ? v : {};
+  return {
+    file: cap(str(o.file), 160), line: nonNeg(o.line), excerpt: cap(str(o.excerpt), 160),
+    derived: cap(str(o.derived), 160), by: str(o.by),
+  };
+}
+
+function parseModule(v: any): ArchModule | null {
+  if (!v || typeof v !== "object") return null;
+  const path = str(v.path);
+  const name = str(v.name) || basename(path);
+  if (!path && !name) return null;
+  const from = v.purposeFrom && typeof v.purposeFrom === "object" ? v.purposeFrom : {};
+  return {
+    path: cap(path, 160), name: cap(name, 60), kind: v.kind === "folder" ? "folder" : "file",
+    purpose: cap(str(v.purpose), 160), purposeLine: nonNeg(from.line),
+    lines: nonNeg(v.lines), importedBy: nonNeg(v.importedBy), entry: v.entry === true,
+    carries: strList(v.carries, MAX_ARCH_CONNECTIONS),
+  };
+}
+
+function parseTier(v: any): ArchTier {
+  const id = str(v.id);
+  if (v.tier === "external" || v.external === true || (v.tier !== "primary" && v.tier !== "supporting" && id.indexOf("x-") === 0)) return "external";
+  if (v.tier === "supporting" || (v.tier !== "primary" && id.indexOf("s-") === 0)) return "supporting";
+  return "primary";
+}
+
+function parseComponent(v: any): ArchComponent | null {
+  if (!v || typeof v !== "object" || !str(v.id)) return null;
+  const tier = parseTier(v);
+  const modules: ArchModule[] = [];
+  if (Array.isArray(v.modules)) {
+    for (let i = 0; i < v.modules.length && modules.length < MAX_ARCH_MODULES; i++) {
+      const mod = parseModule(v.modules[i]);
+      if (mod) modules.push(mod);
+    }
+  }
+  const entry: { path: string; why: string }[] = [];
+  if (Array.isArray(v.entryFiles)) {
+    for (let i = 0; i < v.entryFiles.length && entry.length < MAX_ARCH_ENTRY; i++) {
+      const e = v.entryFiles[i];
+      if (e && str(e.path)) entry.push({ path: cap(str(e.path), 160), why: cap(str(e.why), 120) });
+    }
+  }
+  return {
+    id: str(v.id), name: cap(str(v.name, str(v.id)), 40), purpose: cap(str(v.purpose), 160),
+    purposeFrom: parsePurposeFrom(v.purposeFrom), role: str(v.role, tier === "external" ? "external" : "module"),
+    tier: tier, external: tier === "external", platform: cap(str(v.platform), 40),
+    folders: strList(v.folders, MAX_ARCH_LIST), files: strList(v.files, MAX_ARCH_LIST), filesTruncated: nonNeg(v.filesTruncated),
+    districts: strList(v.districts, MAX_ARCH_LIST), fileCount: nonNeg(v.fileCount),
+    entryFiles: entry, modules: modules, moreModules: nonNeg(v.moreModules),
+    incoming: strList(v.incoming, MAX_ARCH_LIST), outgoing: strList(v.outgoing, MAX_ARCH_LIST),
+    collapsedConnections: nonNeg(v.collapsedConnections), evidence: evidenceList(v.evidence), basis: str(v.basis),
+  };
+}
+
+function parseConnection(v: any, known: { [id: string]: boolean }): ArchConnection | null {
+  if (!v || typeof v !== "object") return null;
+  const from = str(v.from), to = str(v.to);
+  if (!from || !to || from === to || !known[from] || !known[to]) return null;
+  const also: { kind: string; label: string; count: number }[] = [];
+  if (Array.isArray(v.also)) {
+    for (let i = 0; i < v.also.length && also.length < 4; i++) {
+      const a = v.also[i];
+      if (a && str(a.label)) also.push({ kind: str(a.kind), label: cap(str(a.label), 60), count: nonNeg(a.count) });
+    }
+  }
+  const strength = int(v.strength, 1);
+  return {
+    id: str(v.id) || from + ">" + to, from: from, to: to,
+    label: cap(str(v.label) || str(v.kind) || "uses", 60), kind: str(v.kind), basis: str(v.basis),
+    strength: strength < 1 ? 1 : strength > 3 ? 3 : strength, count: Math.max(1, int(v.count, 1)),
+    prominent: v.prominent === true, also: also, evidence: evidenceList(v.evidence), labelBy: str(v.labelBy),
+  };
+}
+
+function parseLimits(v: any): ArchLimits {
+  const o = v && typeof v === "object" ? v : {};
+  const c = o.components && typeof o.components === "object" ? o.components : {};
+  const k = o.connections && typeof o.connections === "object" ? o.connections : {};
+  const a = o.agentClaims && typeof o.agentClaims === "object" ? o.agentClaims : {};
+  return {
+    truncated: o.truncated === true,
+    components: { primary: nonNeg(c.primary), supporting: nonNeg(c.supporting), external: nonNeg(c.external), foldedIntoOther: nonNeg(c.foldedIntoOther) },
+    connections: { total: nonNeg(k.total), shown: nonNeg(k.shown), collapsed: nonNeg(k.collapsed) },
+    filesScanned: nonNeg(o.filesScanned), filesTooLarge: nonNeg(o.filesTooLarge),
+    agentClaims: { applied: nonNeg(a.applied), dropped: nonNeg(a.dropped) },
+    notScanned: cap(str(o.notScanned), 240), bytesTrimmed: o.bytesTrimmed === true,
+  };
+}
+
+/** The v2 fields of an `architecture` frame, or null when it carries none (a v1 bridge). */
+export function parseArchitectureModel(m: any): ArchitectureModel | null {
+  if (!m || typeof m !== "object" || int(m.version, 1) < 2 || !Array.isArray(m.components)) return null;
+  const components: ArchComponent[] = [];
+  const known: { [id: string]: boolean } = {};
+  for (let i = 0; i < m.components.length && components.length < MAX_ARCH_COMPONENTS; i++) {
+    const c = parseComponent(m.components[i]);
+    if (!c || known[c.id]) continue;
+    known[c.id] = true;
+    components.push(c);
+  }
+  if (components.length === 0) return null;
+  const connections: ArchConnection[] = [];
+  const seen: { [id: string]: boolean } = {};
+  const list = Array.isArray(m.connections) ? m.connections : [];
+  for (let i = 0; i < list.length && connections.length < MAX_ARCH_CONNECTIONS; i++) {
+    const c = parseConnection(list[i], known);
+    if (!c || seen[c.id]) continue;
+    seen[c.id] = true;
+    connections.push(c);
+  }
+  return {
+    version: int(m.version, 2), repo: cap(str(m.repo), 60), summary: cap(str(m.summary), 160),
+    headline: cap(str(m.headline), 200), components: components, connections: connections, limits: parseLimits(m.limits),
+  };
 }

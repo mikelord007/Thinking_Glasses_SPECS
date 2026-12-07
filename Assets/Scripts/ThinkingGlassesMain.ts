@@ -124,6 +124,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private lastCardStatusKey: string = "";
   private lastTagKey: string = "";
   private hoveredPath: string = "";
+  private labelsHiddenByTest: boolean = false; // [arch-model] setLabelsHidden() and Architecture both hide the plates
   private frameCount: number = 0;
   private frameSum: number = 0;
   private frameMax: number = 0;
@@ -215,6 +216,15 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     });
     this.views.onSettingsChanged = (settings) => this.applySettings(settings);
     this.applySettings(this.views.getSettings());
+    // [arch-model] begin: Architecture replaces the city while open. The cards and name
+    // plates above the city are put away (a pending question keeps its bubble, arrow and
+    // the view's badge); the session keeps running underneath.
+    this.views.onArchitectureChanged = (active) => {
+      if (active) this.applyEffects(this.state.closeDetail());
+      this.labels.setDistrictLabelsHidden(active || this.labelsHiddenByTest);
+      if (!active) this.refreshLabels();
+    };
+    // [arch-model] end
 
     // The head-locked menu: opens the views beside the city and holds the session controls.
     this.menu = new ThinkingGlassesRadialMenu({ parent: uiRoot, camera: this.camera.getSceneObject() });
@@ -226,8 +236,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     // Pinches and hovers on the city.
     const toggleDistrict = (districtId: string) => {
       this.hoveredPath = "";
-      // With Architecture on, choosing a district shows its links instead of opening it.
-      if (this.views.isArchitectureActive()) return this.views.chooseDistrict(districtId);
       this.applyEffects(this.state.toggleDistrict(districtId));
     };
     this.city.onDistrictPinched = toggleDistrict;
@@ -854,8 +862,23 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   }
   /** Hide the district name plates (for looking at the city without reading). */
   setLabelsHidden(hidden: boolean): void {
-    if (this.started) this.labels.setDistrictLabelsHidden(hidden);
+    this.labelsHiddenByTest = hidden; // [arch-model]
+    if (this.started) this.labels.setDistrictLabelsHidden(hidden || this.views.isArchitectureActive());
   }
+  // [arch-model] begin: Architecture test surface.
+  /** True while the Architecture view replaces the city. */
+  isArchitectureOpen(): boolean {
+    return this.started && this.views.isArchitectureActive();
+  }
+  /** Open or close Architecture through the same action as its menu entry. */
+  setArchitectureOpen(open: boolean): void {
+    if (this.started && this.views.isArchitectureActive() !== open) this.views.toggle("architecture");
+  }
+  /** Names of the district plates shown right now ([] while hidden). */
+  getVisibleDistrictLabels(): string[] {
+    return this.started && !this.labelsHiddenByTest && !this.views.isArchitectureActive() ? this.labels.getDistrictLabelTexts() : [];
+  }
+  // [arch-model] end
   /** Feed one protocol event (JSON text) through the same path as Replay and Live. */
   injectEvent(json: string): void {
     if (!this.started) return;
