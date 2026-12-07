@@ -178,6 +178,7 @@ file the project produced, and the plate says which project it came from.
 - `node server.js --simulate` plays the waitlist scenario over the Live transport
   (legacy v1 `buildings`).
 - `node server.js --print-inventory [<path>]` prints a repo's districts and exits.
+- `node server.js --print-architecture [<path>]` prints a repo's architecture model (JSON) and exits.
 - `GET http://127.0.0.1:8787/city` returns the current `session_start` snapshot.
 
 ## Districts and buildings
@@ -207,6 +208,64 @@ Exclude more with a `.thinking-glasses.json` in the repo root:
 Lots and plots are stored in `bridge/.cache/city-<hash of the repo path>.json`
 so the city looks the same after a restart and when files are added. Delete
 that file to lay the city out from scratch.
+
+## Architecture model
+
+Besides the city, the bridge describes how the project is put together: a few large
+**components**, a one-line purpose for each, and labelled **connections** between them, every
+label backed by lines of code, config or docs (`file:line` plus the line itself). It goes to the
+Lens in the `architecture` event (shape and a real example in
+[PROTOCOL.md](PROTOCOL.md#architecture-model-architecture-v2)); `--print-architecture` prints it.
+No model or network calls: all of it is read from the files the city shows, plus manifests and
+`.claude/settings.json`.
+
+How the parts are chosen:
+
+- A folder with a manifest is a part: `package.json`, `pyproject.toml`, `setup.py`, `Cargo.toml`,
+  `go.mod` (so each workspace package is one). A Lens Studio project (`*.esproj`) makes its `Assets/`
+  one part, "Spectacles Lens". Other top-level folders with code are parts; the repo root's own code
+  is one ("Server", "CLI"…, by what it does).
+- Tests (`test/`, `tests/`, `__tests__/`, `e2e/`, `*Tests/`, `*.test.*`, `*.spec.*`), docs (`docs/`,
+  folders of only Markdown, root `*.md`), tooling (`scripts/`, `tools/`, `ci/`, root config) and
+  examples go to quiet supporting groups, wherever they are.
+- A small or helper-named folder (`lib`, `utils`, `common`…) used by exactly one other part joins it.
+  When only one part is left, its subfolders (or `src/`'s) become the parts. More than 7 parts: the
+  smallest fold into "Other parts" (and `limits` says so).
+- Purpose, first found: the agent's (see below), the part's manifest `description`, its README's
+  first paragraph, "Lens Studio project; runs on Spectacles glasses", what its server does ("Serves
+  web/ over HTTP on port 5173"), its entry file's header comment, a page's `<title>`; else a file
+  count. `purposeFrom` says which.
+- Role: lens, server (`createServer`, `WebSocketServer`, express, FastAPI, `listen(port)`…), web
+  (`index.html`, React/Vue/Vite…), worker, cli (`bin`), client (calls a local address), library
+  (others import it).
+
+How connections are labelled: see the table in PROTOCOL.md. A server's ports and routes are
+matched with the addresses and routes its clients name (`127.0.0.1:8787` + `createWebSocket`, a hooks
+file's `url`, `fetch("/api/orders")` with a Vite proxy to `localhost:3001`); the arrow of a WebSocket
+feed points from the side that sends to the side that listens. Lines in comments, strings and regex
+literals do not count as a server or a client. With nothing stronger, the label is `imports`.
+
+Where it is wrong, plainly: names and purposes are only as good as manifests, READMEs and header
+comments; a repo without them gets "12 TypeScript files". Ports must appear as literals (a port built
+at runtime, from an env var only, or from a config file is not matched). Routes are matched as
+strings, so a templated route is missed. Imports are resolved for relative JS/TS/Python paths and
+workspace package names only (no Go/Rust/Java import graph, no tsconfig path aliases). "Which way the
+data flows" is only known for WebSocket feeds; other arrows point from caller to callee.
+
+**The coding agent can refine it.** `RepoViews.describeArchitecture(submission)` accepts:
+
+```json
+{ "components":  [{ "id": "c-bridge", "name": "Companion bridge", "purpose": "…", "evidence": [{ "file": "bridge/server.js", "line": 2, "excerpt": "Thinking Glasses bridge: a thin local companion" }] }],
+  "connections": [{ "from": "c-bridge", "to": "c-lens", "label": "sends session events", "evidence": [{ "file": "…", "line": 0, "excerpt": "…" }] }],
+  "modules":     [{ "component": "c-bridge", "path": "bridge/lib/inventory.js", "purpose": "Scans the repo into districts", "evidence": [ … ] }] }
+```
+
+and returns `{accepted, rejected: [{kind, target, reason}], architecture}`. Each item needs at
+least one evidence line that the bridge finds in the file now (the excerpt, at least 8 characters,
+on that line or within 5 lines; inside the repo; never `.env`, keys or `.mcp.json`). Accepted items
+are kept in `bridge/.cache/architecture-<hash>.json`, re-checked on every scan, and dropped when the
+code no longer says so. Intended MCP tool (to be wired in `lib/mcp.js`): `describe_architecture`,
+input = that submission, result = the accepted/rejected lists and the new model's names and labels.
 
 ## In the Lens
 
