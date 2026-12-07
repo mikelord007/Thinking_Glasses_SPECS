@@ -200,6 +200,8 @@ export class ThinkingGlassesReplayFeed implements SessionFeed {
       this.activity(Replay.workerTestsId, Replay.buildingTests, "edit", FILE_WAITLIST_SPEC, MODULE_TESTS);
     });
 
+    this.at(0.2, () => this.repoOp("clone"));
+    this.at(3.4, () => this.repoOp("pull"));
     this.at(4.5, () => this.activity(Replay.workerWebId, Replay.buildingWeb, "read", FILE_EVENT_PAGE, MODULE_WEB));
     this.at(5.5, () => this.activity(Replay.workerWebId, Replay.buildingWeb, "edit", FILE_JOIN_BUTTON, MODULE_WEB));
     this.at(6.0, () => this.activity(Replay.workerTestsId, Replay.buildingTests, "run", FILE_WAITLIST_SPEC, MODULE_TESTS));
@@ -233,8 +235,12 @@ export class ThinkingGlassesReplayFeed implements SessionFeed {
     this.at(t + 4, () => this.activity(Replay.workerTestsId, Replay.buildingTests, "run", FILE_WAITLIST_SPEC, MODULE_TESTS));
     this.at(t + 6, () => this.done(Replay.workerWebId));
     this.at(t + 9, () => this.done(Replay.workerApiId));
-    this.at(t + 10, () => this.done(Replay.workerTestsId));
-    this.at(t + 11, () => {
+    // The scripted ending shows each exit and each repository cue once: two workers
+    // succeed, one is cancelled, then a commit (no effect of its own) and a push.
+    this.at(t + 10, () => this.done(Replay.workerTestsId, "cancelled"));
+    this.at(t + 11, () => this.repoOp("commit"));
+    this.at(t + 11.6, () => this.repoOp("push"));
+    this.at(t + 14, () => {
       this.emit({ type: "session_end", seq: 0, sessionId: this.sessionId });
     });
   }
@@ -256,8 +262,13 @@ export class ThinkingGlassesReplayFeed implements SessionFeed {
     this.emit(e);
   }
 
-  private done(agentId: string): void {
-    this.emit({ type: "agent_done", seq: 0, agentId: agentId, outcome: "success" });
+  /** A scripted repository operation; the remote is the script's, named like a usual one. */
+  private repoOp(op: "clone" | "pull" | "push" | "commit"): void {
+    this.emit({ type: "repo_op", seq: 0, op: op, ok: true, remote: op === "commit" ? "" : "origin", district: "" });
+  }
+
+  private done(agentId: string, outcome: "success" | "failed" | "cancelled" = "success"): void {
+    this.emit({ type: "agent_done", seq: 0, agentId: agentId, outcome: outcome });
   }
 
   /** Stamps the next seq of this run and hands the event to the listener. */
