@@ -9,6 +9,8 @@ import {TGRepoCityScenario} from "./TGRepoCityScenario"
 import {TGWorkerLeavesScenario} from "./TGWorkerLeavesScenario"
 import {TGOwnWordsScenario} from "./TGOwnWordsScenario"
 import {TGAgentCardScenario} from "./TGAgentCardScenario"
+import {TGColorFromRoomScenario} from "./TGColorFromRoomScenario"
+import {TGLiveColorLoopScenario} from "./TGLiveColorLoopScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -23,5 +25,7 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c5-finished-worker-leaves", typename: TGWorkerLeavesScenario.getTypeName()},
     {id: "c6-answer-in-own-words", typename: TGOwnWordsScenario.getTypeName()},
     {id: "c7-agent-card-and-chips", typename: TGAgentCardScenario.getTypeName()},
+    {id: "c8-color-from-room", typename: TGColorFromRoomScenario.getTypeName()},
+    {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
   ]
 }

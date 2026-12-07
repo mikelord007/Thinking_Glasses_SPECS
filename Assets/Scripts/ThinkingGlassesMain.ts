@@ -24,6 +24,7 @@ import { FeedEvent, FeedStatus, SessionFeed, SideEvent, isSideEvent, parseEvent 
 import { ThinkingGlassesActivityChips } from "./ThinkingGlassesActivityChips";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { activityPhrase, agentCardContent } from "./ThinkingGlassesAgentText";
+import { Settings, ThinkingGlassesSideViews } from "./ThinkingGlassesSideViews";
 import { CityEffect, DistrictState, FileState, RequestState, ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
 import { ThinkingGlassesBubbleController } from "./ThinkingGlassesBubbleController";
@@ -110,6 +111,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private chips!: ThinkingGlassesActivityChips;
   private agentCard!: ThinkingGlassesInfoCard;
   private lastAgentCardKey: string = "";
+  private views!: ThinkingGlassesSideViews;
 
   private started: boolean = false;
   private startPending: boolean = false;
@@ -185,9 +187,25 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       if (figure) figure.setOutline(hovered);
     };
 
+    this.views = new ThinkingGlassesSideViews({
+      uiRoot: uiRoot,
+      cityRoot: this.cityRoot,
+      modeBarRoot: this.modeBar.getSceneObject(),
+      camera: this.camera.getSceneObject(),
+      material: this.vertexColorMaterial,
+      city: this.city,
+      state: this.state,
+      getFeed: () => this.feed,
+      isLive: () => this.mode === "live",
+    });
+    this.views.onSettingsChanged = (settings) => this.applySettings(settings);
+    this.applySettings(this.views.getSettings());
+
     // Pinches and hovers on the city.
     const toggleDistrict = (districtId: string) => {
       this.hoveredPath = "";
+      // With Architecture on, choosing a district shows its links instead of opening it.
+      if (this.views.isArchitectureActive()) return this.views.chooseDistrict(districtId);
       this.applyEffects(this.state.toggleDistrict(districtId));
     };
     this.city.onDistrictPinched = toggleDistrict;
@@ -243,6 +261,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.syncChips();
     this.chips.update(dt, this.cameraPosition());
     this.attention.update(dt);
+    this.views.update(dt);
 
     if (this.sentTimer > 0) {
       this.sentTimer -= dt;
@@ -324,6 +343,12 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.attachFeed(new ThinkingGlassesLiveFeed(this, this.bridgeAddress));
   }
 
+  /** Go Live against another companion address (tests run their own bridge on another port). */
+  goLiveAt(address: string): void {
+    this.bridgeAddress = address;
+    this.goLive();
+  }
+
   private onFeedStatus(status: FeedStatus): void {
     if (this.mode !== "live") return;
     // A lost connection is shown as such; the city keeps its last known state.
@@ -345,8 +370,13 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   }
 
   /** Events that are not city state: boards, graphs, effects. */
-  private handleSideEvent(_e: SideEvent): void {
-    // Wired feature by feature.
+  private handleSideEvent(e: SideEvent): void {
+    this.views.handle(e);
+  }
+
+  /** Sound and effect preferences. A pending question stays visible whatever they are. */
+  private applySettings(settings: Settings): void {
+    this.attention.chimeVolume = settings.sound === "mute" ? 0 : this.chimeVolume;
   }
 
   private applyEffects(effects: CityEffect[]): void {
@@ -357,7 +387,10 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     let labelsDirty = false;
     for (let i = 0; i < effects.length; i++) {
       const fx = effects[i];
-      if (fx.kind === "reset") {
+      if (fx.kind === "agentDone") {
+        this.views.workerDone(fx.agentId, fx.outcome);
+      } else if (fx.kind === "reset") {
+        this.views.reset();
         this.bubbles.removeAll();
         this.chips.removeAll();
         this.sentTimer = 0;
@@ -376,7 +409,10 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       }
     }
 
-    if (labelsDirty) this.refreshLabels();
+    if (labelsDirty) {
+      this.refreshLabels();
+      this.views.cityChanged();
+    }
     this.refreshChipPhrases();
     this.refreshBubbles();
     this.syncBubbleAnchors();
@@ -684,6 +720,10 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   }
   getChimePlayCount(): number {
     return this.started ? this.attention.getChimePlayCount() : 0;
+  }
+  /** The boards, graphs, effects and settings beside the city. */
+  getViews(): ThinkingGlassesSideViews {
+    return this.views;
   }
   /** Words on an agent's activity chip right now, "" when it shows none. */
   getChipText(agentId: string): string {

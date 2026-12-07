@@ -1,5 +1,7 @@
 // ThinkingGlassesInfoCard.ts — a small world-space card built at runtime: a title with a
-// close button, a few lines of text, an optional colour swatch and a row of buttons.
+// close button, an optional picture (pinchable, reports where it was pinched), a few lines
+// of text, an optional colour swatch, an optional text field (speech or keyboard) and a
+// row of buttons.
 //
 // Used for everything that is "look at one thing and maybe act on it": an agent's card,
 // the sampled-colour confirmation, a commit, an architecture link, the settings.
@@ -12,10 +14,13 @@
 // as tall as the rows shown.
 
 import {CanvasController} from "UIKit.lspkg/Scripts/Utility/CanvasController"
+import {TextInputField} from "UIKit.lspkg/Scripts/Components/TextInputField/TextInputField"
+import {Interactable} from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable"
 import {
   Button,
   ElementContent,
   FlexAlign,
+  FlexItem,
   FlexJustify,
   FlexLayout,
   RoundedRectangle,
@@ -53,6 +58,23 @@ export interface InfoContent {
   buttons?: InfoButton[]
   /** RGB 0..1; shown as a wide swatch under the rows. */
   swatch?: vec3 | null
+  /** Picture for the image cell (cards built with `image`); null keeps the placeholder. */
+  image?: Texture | null
+  /** Width / height of the picture; it is fitted inside the image cell. */
+  imageAspect?: number
+  /** Where the picture was last pinched (0..1, v up); draws a small ring there. */
+  marker?: {u: number; v: number} | null
+}
+
+export interface InfoCardOptions {
+  width: number
+  rows: number
+  buttons: number
+  viewDistanceCm?: number
+  /** Adds an image cell of this height (cm) under the header. */
+  image?: {height: number; pinchable?: boolean}
+  /** Adds a one-line text field (microphone + keyboard) above the buttons. */
+  field?: {placeholder: string}
 }
 
 const PAD_X = 0.8
@@ -63,6 +85,9 @@ const CLOSE_SIZE = 2.6
 const ROW_H = 1.5
 const SWATCH_H = 3.2
 const BUTTON_H = 3.0
+const FIELD_H = 3.0
+const MARKER_SIZE = 1.1
+const IMAGE_EMPTY = new vec4(0.03, 0.09, 0.2, 1)
 
 const PLATE_FILL = new vec4(0.07, 0.19, 0.4, 0.9)
 const PLATE_BORDER = new vec4(0.85, 0.94, 1.0, 0.75)
@@ -73,6 +98,9 @@ const ACCENT_AMBER = new vec4(1.0, 0.78, 0.35, 1)
 export class ThinkingGlassesInfoCard {
   onButton: ((id: string) => void) | null = null
   onClose: (() => void) | null = null
+  /** The picture was pinched at (u, v), both 0..1, v up. */
+  onImagePinched: ((u: number, v: number) => void) | null = null
+  onFieldChanged: ((text: string) => void) | null = null
 
   readonly root: SceneObject
   private readonly name: string
@@ -102,12 +130,21 @@ export class ThinkingGlassesInfoCard {
   private buttonLabels: ElementContent[] = []
   private buttonIds: string[] = []
   private buttonShown: boolean[] = []
+  private readonly imageH: number
+  private imageObject: SceneObject | null = null
+  private imageRect: RoundedRectangle | null = null
+  private imageSize: vec2 = new vec2(1, 1)
+  private shownImage: Texture | null = null
+  private markerObject: SceneObject | null = null
+  private readonly hasField: boolean
+  private field: TextInputField | null = null
+  private fieldReady = false
+  private fieldText = ""
+  private listening = false
 
-  constructor(
-    parent: SceneObject,
-    name: string,
-    opts: {width: number; rows: number; buttons: number; viewDistanceCm?: number}
-  ) {
+  constructor(parent: SceneObject, name: string, opts: InfoCardOptions) {
+    this.imageH = opts.image ? opts.image.height : 0
+    this.hasField = !!opts.field
     this.name = name
     this.width = opts.width
     this.inner = opts.width - PAD_X * 2
@@ -155,6 +192,49 @@ export class ThinkingGlassesInfoCard {
     close.button.sceneObject.name = name + "Close"
     close.button.initialize()
 
+    // Picture.
+    if (opts.image) {
+      const pinchable = opts.image.pinchable === true
+      flexChild(columnObject, {w: this.inner, h: this.imageH}, (cell) => {
+        cell.name = name + "ImageCell"
+        const imageObject = obj(cell, name + "Image")
+        const rect = makeCardRect(imageObject, this.inner, this.imageH, {color: IMAGE_EMPTY, border: true, cornerRadius: 0.4})
+        rect.borderSize = 0.08
+        rect.borderColor = PLATE_BORDER
+        rect.initialize()
+        this.imageObject = imageObject
+        this.imageRect = rect
+        this.imageSize = new vec2(this.inner, this.imageH)
+
+        const marker = obj(imageObject, name + "Marker", new vec3(0, 0, 0.12))
+        const ring = makeCardRect(marker, MARKER_SIZE, MARKER_SIZE, {color: new vec4(1, 1, 1, 0), border: true, cornerRadius: MARKER_SIZE / 2})
+        ring.borderSize = 0.16
+        ring.borderColor = new vec4(1, 1, 1, 1)
+        ring.initialize()
+        marker.enabled = false
+        this.markerObject = marker
+
+        if (pinchable) {
+          const collider = imageObject.createComponent("Physics.ColliderComponent") as ColliderComponent
+          const box = Shape.createBoxShape()
+          box.size = new vec3(this.inner, this.imageH, 0.4)
+          collider.shape = box
+          const interactable = imageObject.createComponent(Interactable.getTypeName()) as Interactable
+          interactable.onTriggerEnd.add((e) => {
+            if (!this.open || !this.onImagePinched) return
+            const interactor: any = e && (e as any).interactor
+            const hit: vec3 | null = interactor ? (interactor.targetHitPosition ?? (interactor.targetHitInfo ? interactor.targetHitInfo.hit.position : null)) : null
+            if (!hit) return
+            const local = imageObject.getTransform().getInvertedWorldTransform().multiplyPoint(hit)
+            const u = local.x / this.imageSize.x + 0.5
+            const v = local.y / this.imageSize.y + 0.5
+            if (u < 0 || u > 1 || v < 0 || v > 1) return
+            this.onImagePinched(u, v)
+          })
+        }
+      })
+    }
+
     // Text rows.
     for (let i = 0; i < this.maxRows; i++) {
       const t = dynamicText(columnObject, "", "Caption", this.inner, ROW_H, TEXT_PRIMARY)
@@ -178,6 +258,35 @@ export class ThinkingGlassesInfoCard {
       swatchRect.initialize()
     })
     this.swatchRect = swatchRect as unknown as RoundedRectangle
+
+    // Text field: the user's own words, spoken (its microphone) or typed.
+    if (opts.field) {
+      const placeholder = opts.field.placeholder
+      const fieldRow = flexRow(columnObject, this.inner, FIELD_H, {gap: GAP, justify: FlexJustify.Start, align: FlexAlign.Center})
+      fieldRow.name = name + "FieldRow"
+      const fieldObject = obj(fieldRow, name + "Field")
+      const field = fieldObject.createComponent(TextInputField.getTypeName()) as TextInputField
+      field.actionSlot = "voiceInput"
+      field.placeholderText = placeholder
+      field.size = new vec3(this.inner, FIELD_H, 1)
+      const fieldItem = fieldObject.createComponent(FlexItem.getTypeName()) as FlexItem
+      fieldItem.overrideWidth = this.inner
+      fieldItem.overrideHeight = FIELD_H
+      const rowFlex = fieldRow.getComponent(FlexLayout.getTypeName()) as FlexLayout | null
+      if (rowFlex) rowFlex.addItems([fieldItem])
+      field.onInitialized.add(() => {
+        field.size = new vec3(this.inner, FIELD_H, 1)
+        field.onTextChanged.add((text) => this.handleFieldChanged(text))
+        field.onVoiceFinalize.add((text) => this.handleFieldChanged(field.text || text))
+        field.onVoiceStateChanged.add((on) => {
+          this.listening = on
+        })
+        this.fieldReady = true
+        if (this.fieldText && field.text !== this.fieldText) field.text = this.fieldText
+      })
+      field.initialize()
+      this.field = field
+    }
 
     // Buttons.
     this.buttonRow = flexRow(columnObject, this.inner, BUTTON_H, {gap: GAP, justify: FlexJustify.Start, align: FlexAlign.Center})
@@ -236,6 +345,30 @@ export class ThinkingGlassesInfoCard {
     return (this.content.buttons ?? []).slice(0, this.maxButtons).map((b) => b.id)
   }
 
+  /** What the field holds (trimmed, single spaces). */
+  getFieldText(): string {
+    const raw = this.field && this.fieldReady ? this.field.text || this.fieldText : this.fieldText
+    return (raw || "").replace(/\s+/g, " ").trim()
+  }
+
+  setFieldText(text: string): void {
+    this.fieldText = text
+    if (this.field && this.fieldReady && this.field.text !== text) this.field.text = text
+  }
+
+  /** The field, for tests that speak into it (`simulateVoiceResult`). */
+  getField(): TextInputField | null {
+    return this.fieldReady ? this.field : null
+  }
+
+  isListening(): boolean {
+    return this.listening
+  }
+
+  hasImage(): boolean {
+    return this.shownImage !== null
+  }
+
   /** Bottom edge centre at `bottomCenterWorld`, front face toward `lookAtWorld`. */
   setPose(bottomCenterWorld: vec3, lookAtWorld: vec3): void {
     if (isNull(this.root)) return
@@ -258,9 +391,53 @@ export class ThinkingGlassesInfoCard {
 
   // ─── Private ──────────────────────────────────────────────────────────────
 
+  private handleFieldChanged(text: string): void {
+    this.fieldText = text || ""
+    if (this.onFieldChanged) this.onFieldChanged(this.getFieldText())
+  }
+
   private heightFor(rows: number, swatch: boolean, buttons: boolean): number {
-    const cells = 1 + rows + (swatch ? 1 : 0) + (buttons ? 1 : 0)
-    return PAD_Y * 2 + HEADER_H + rows * ROW_H + (swatch ? SWATCH_H : 0) + (buttons ? BUTTON_H : 0) + GAP * (cells - 1)
+    const image = this.imageH > 0
+    const cells = 1 + rows + (swatch ? 1 : 0) + (buttons ? 1 : 0) + (image ? 1 : 0) + (this.hasField ? 1 : 0)
+    return PAD_Y * 2 + HEADER_H + rows * ROW_H + (swatch ? SWATCH_H : 0) + (buttons ? BUTTON_H : 0) +
+      (image ? this.imageH : 0) + (this.hasField ? FIELD_H : 0) + GAP * (cells - 1)
+  }
+
+  /** Fit the picture inside its cell and place the marker ring. */
+  private renderImage(): void {
+    const rect = this.imageRect
+    if (!rect || !this.imageObject) return
+    const c = this.content
+    const aspect = c.imageAspect && c.imageAspect > 0 ? c.imageAspect : this.inner / this.imageH
+    let w = this.inner
+    let h = w / aspect
+    if (h > this.imageH) {
+      h = this.imageH
+      w = h * aspect
+    }
+    if (Math.abs(w - this.imageSize.x) > 0.001 || Math.abs(h - this.imageSize.y) > 0.001) {
+      this.imageSize = new vec2(w, h)
+      rect.size = this.imageSize
+      const collider = this.imageObject.getComponent("Physics.ColliderComponent") as ColliderComponent | null
+      if (collider) {
+        const box = Shape.createBoxShape()
+        box.size = new vec3(w, h, 0.4)
+        collider.shape = box
+      }
+    }
+    const image = c.image ?? null
+    if (image && image !== this.shownImage) {
+      this.shownImage = image
+      rect.backgroundColor = new vec4(1, 1, 1, 1)
+      rect.texture = image
+      rect.textureMode = "Stretch"
+      rect.useTexture = true
+    }
+    if (this.markerObject) {
+      const m = c.marker ?? null
+      this.markerObject.enabled = m !== null
+      if (m) this.markerObject.getTransform().setLocalPosition(new vec3((m.u - 0.5) * w, (m.v - 0.5) * h, 0.12))
+    }
   }
 
   private currentHeight(): number {
@@ -297,6 +474,8 @@ export class ThinkingGlassesInfoCard {
         layoutChanged = true
       }
     }
+
+    this.renderImage()
 
     const showSwatch = !!c.swatch
     if (c.swatch) this.swatchRect.backgroundColor = new vec4(c.swatch.x, c.swatch.y, c.swatch.z, 1)
