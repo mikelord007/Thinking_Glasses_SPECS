@@ -35,6 +35,7 @@ class City {
     this.requests.clear();
     this.sessionId = sessionId;
     this.root = root || null;
+    this.provider = provider;
     this.v2 = Array.isArray(districts);
     if (this.v2) {
       this.districts = clone(districts).map((d) => ({ ...d, files: d.files || [] }));
@@ -46,6 +47,7 @@ class City {
       this.session = { type: "session_start", provider, sessionId, task: task || "", buildings: this.buildings };
     }
     this.emit(this._sessionEvent());
+    if (this.onReset) this.onReset({ root: this.root, provider, sessionId });
   }
 
   _sessionEvent() {
@@ -57,9 +59,9 @@ class City {
     if (!this.session) return [];
     const out = [this._sessionEvent()];
     for (const a of this.agents.values()) {
-      out.push({ type: "agent_spawn", agentId: a.agentId, role: a.role, label: a.label });
+      out.push(this._spawnEvent(a));
       out.push(this._activityEvent(a));
-      if (a.done) out.push({ type: "agent_done", agentId: a.agentId });
+      if (a.done) out.push({ type: "agent_done", agentId: a.agentId, outcome: a.outcome || "success" });
     }
     for (const r of this.requests.values()) {
       if (r.state === "resumed") continue;
@@ -128,11 +130,40 @@ class City {
   }
 
   // ---- figures ---------------------------------------------------------------
-  spawn(agentId, role, label) {
+  /** `info`: optional {task, model, modelScope} ("agent" = this agent's own model, "session" = the session default). */
+  spawn(agentId, role, label, info = {}) {
     if (this.agents.has(agentId)) return; // stable identity: never duplicate a figure
-    const a = { agentId, role, label, building: "square", action: "think", file: null, path: null, tier: null, lines: null, module: null, detail: null, done: false, lastMoveAt: 0, pendingMove: null, timer: null };
+    const a = { agentId, role, label, task: info.task || "", model: info.model || "", modelScope: info.model ? info.modelScope || "" : "", building: "square", action: "think", file: null, path: null, tier: null, lines: null, module: null, detail: null, done: false, outcome: "success", lastMoveAt: 0, pendingMove: null, timer: null };
     this.agents.set(agentId, a);
-    this.emit({ type: "agent_spawn", agentId, role, label });
+    this.emit(this._spawnEvent(a));
+  }
+
+  _spawnEvent(a) {
+    const e = { type: "agent_spawn", agentId: a.agentId, role: a.role, label: a.label };
+    if (a.task) e.task = a.task;
+    if (a.model) {
+      e.model = a.model;
+      e.modelScope = a.modelScope;
+    }
+    return e;
+  }
+
+  /** A fact about an agent became known later (its task, its model). */
+  info(agentId, { task, model, modelScope } = {}) {
+    const a = this.agents.get(agentId);
+    if (!a) return;
+    const e = { type: "agent_info", agentId };
+    if (task && task !== a.task) {
+      a.task = task;
+      e.task = task;
+    }
+    if (model && (model !== a.model || (modelScope || "") !== a.modelScope)) {
+      a.model = model;
+      a.modelScope = modelScope || "";
+      e.model = model;
+      e.modelScope = a.modelScope;
+    }
+    if (e.task || e.model) this.emit(e);
   }
 
   /**
@@ -276,11 +307,18 @@ class City {
     this.emit({ type: "resume", requestId, agentId: r.agentId });
   }
 
-  done(agentId) {
+  /** `outcome`: "success" (default), "failed" or "cancelled". */
+  done(agentId, outcome = "success") {
     const a = this.agents.get(agentId);
     if (!a || a.done) return;
     a.done = true;
-    this.emit({ type: "agent_done", agentId });
+    a.outcome = outcome;
+    this.emit({ type: "agent_done", agentId, outcome });
+  }
+
+  /** An observed repository operation and its result. Not kept: a reconnecting Lens must not replay it. */
+  repoOp(op, ok, { remote = "", district = "" } = {}) {
+    this.emit({ type: "repo_op", op, ok: !!ok, remote, district });
   }
 
   end() {

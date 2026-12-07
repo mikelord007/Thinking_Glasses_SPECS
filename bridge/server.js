@@ -9,6 +9,10 @@
 //   node server.js --repo <path>                 show that repo's skyline with no agent attached,
 //                                                and report file changes on disk (file_touch)
 //   node server.js --print-inventory [<path>]    print the districts of a repo and exit
+//   --preview-url http://localhost:5173/          the project's own web page, shown on the board
+//                                                (or "preview": {"url": ...} in <repo>/.thinking-glasses.json)
+//   --claude-hold-stop <seconds>                  keep each finished Claude turn open that long, so an
+//                                                instruction confirmed in the Lens starts the next turn
 //
 // Lens transport:   ws://127.0.0.1:<port>/        (primary)
 //                   GET /poll?since=<seq>, POST /answer   (HTTP fallback)
@@ -24,6 +28,7 @@ const { CodexAdapter } = require("./lib/codex");
 const { runSimulation } = require("./lib/simulate");
 const { Inventory } = require("./lib/inventory");
 const { watchRepo } = require("./lib/files");
+const { RepoViews } = require("./lib/views");
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -65,11 +70,31 @@ function emit(event) {
   if (backlog.length > 500) backlog.shift();
   const text = JSON.stringify(stamped);
   for (const ws of clients) if (ws.readyState === 1) ws.send(text);
-  log("-> lens", text);
+  log("-> lens", text.length > 1500 ? text.slice(0, 1500) + `… (${text.length} chars)` : text);
+  if (views) views.observe(stamped);
 }
 
+const instructionStatus = (id, state, text, detail) => emit({ type: "instruction_status", id, state, text, detail });
+let views = null;
+let codex = null;
 const city = new City(emit, log);
-const claude = new ClaudeAdapter(city, log, { lensConnected: () => lensConnected() });
+const claude = new ClaudeAdapter(city, log, {
+  lensConnected: () => lensConnected(),
+  holdStopMs: Math.max(0, Number(opt("--claude-hold-stop", 0))) * 1000,
+  onInstruction: instructionStatus,
+});
+views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), districts: () => city.districts });
+city.onReset = ({ root }) => views.attach(root, { previewUrl: opt("--preview-url", null) });
+
+/** A fresh instruction confirmed in the Lens goes to whichever provider owns the session. */
+function instruct(msg) {
+  const id = String(msg.id || `i-${Date.now()}`);
+  const text = String(msg.text || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  if (!text) return instructionStatus(id, "failed", "", "The instruction was empty.");
+  if (city.provider === "codex" && codex) return void codex.instruct(id, text);
+  if (city.provider === "claude") return void claude.instruct(id, text);
+  instructionStatus(id, "handoff", text, "No coding agent is attached. Type it in your agent's terminal.");
+}
 
 let lastPollAt = 0;
 function lensConnected() {
@@ -82,7 +107,15 @@ function onLensMessage(msg, reply) {
   log("<- lens", msg);
   switch (msg.type) {
     case "hello":
-      for (const e of city.snapshot()) reply(e);
+      // A snapshot rebuilds state; `replayed` tells the Lens not to chime or animate for it.
+      for (const e of city.snapshot()) reply(e.type === "session_start" ? e : { ...e, replayed: true });
+      for (const e of views.snapshot()) reply({ ...e, replayed: true });
+      break;
+    case "instruction":
+      instruct(msg);
+      break;
+    case "preview_refresh":
+      views.refreshPreview("lens").catch((e) => log("preview refresh failed", String(e)));
       break;
     case "answer":
       city.answer(String(msg.requestId), String(msg.answer));
@@ -113,6 +146,16 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/city") {
       return sendJson(res, 200, city.snapshot()[0] || {});
+    }
+    const image = req.method === "GET" && url.pathname.match(/^\/preview\/(\d+)\.png$/);
+    if (image) {
+      const file = views.imagePath(Number(image[1]));
+      if (!file) return sendJson(res, 404, { error: "no such preview" });
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "access-control-allow-origin": "*" });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (req.method === "GET" && url.pathname === "/preview") {
+      return sendJson(res, 200, views.snapshot()[0]);
     }
     if (req.method === "GET" && url.pathname === "/poll") {
       lastPollAt = Date.now();
@@ -168,18 +211,23 @@ server.listen(PORT, HOST, () => {
   const repoArg = opt("--repo", null);
   if (repoArg) startRepoCity(path.resolve(repoArg));
   if (opt("--provider", "claude") === "codex") {
-    const codex = new CodexAdapter(city, log, {
+    codex = new CodexAdapter(city, log, {
       lensConnected,
+      onInstruction: instructionStatus,
       port: Number(opt("--codex-port", 4500)),
       prompt: opt("--codex-prompt", null),
       cwd: opt("--codex-cwd", null),
       planMode: flag("--codex-plan"),
     });
     codex.start().catch((e) => log("codex adapter failed to start:", String(e && e.message ? e.message : e)));
-    const shutdown = () => { codex.stop(); setTimeout(() => process.exit(0), 300); };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
   }
+  // The preview keeps a browser open, which would keep this process alive.
+  const shutdown = () => {
+    if (codex) codex.stop();
+    views.close().catch(() => {}).finally(() => setTimeout(() => process.exit(0), 300));
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 });
 
 /** `--repo`: the skyline with no coding agent attached, kept live by a file watcher. */

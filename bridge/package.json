@@ -7,9 +7,10 @@
   "scripts": {
     "start": "node server.js",
     "simulate": "node server.js --simulate",
-    "test": "node --test test/city.test.js test/codex.test.js test/inventory.test.js"
+    "test": "node --test test/city.test.js test/codex.test.js test/inventory.test.js test/preview.test.js test/gitgraph.test.js test/architecture.test.js test/ops.test.js"
   },
   "dependencies": {
+    "playwright-core": "^1.65.2",
     "ws": "^8.18.0"
   }
 }

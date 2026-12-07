@@ -10,10 +10,10 @@
     ],
     "PostToolUse": [
       { "matcher": "AskUserQuestion", "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] },
-      { "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }
+      { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash", "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }
     ],
     "PostToolUseFailure": [{ "matcher": "Bash", "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
-    "Stop":               [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
+    "Stop":               [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 600 }] }],
     "SessionEnd":         [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }]
   }
 }

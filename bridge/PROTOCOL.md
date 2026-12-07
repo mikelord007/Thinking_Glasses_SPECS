@@ -36,12 +36,13 @@ File = { path, name, plot, tier, lines }
 | `file_added` | `district` (id), `file` (File), `side` (the district's side after placing the file) | A new building. If `side` is larger than before, the district grew. |
 | `file_touch` | `district`, `path`, `kind` (`edit`\|`create`), `tier`, `lines` | The file changed on disk with no agent attributed (file watcher, `--repo`). |
 | `file_removed` | `district`, `path` | The file was deleted; its plot is free. |
-| `agent_spawn` | `agentId`, `role` (`parent`\|`worker`), `label` | A figure appears. The parent stands in the town square. |
+| `agent_spawn` | `agentId`, `role` (`parent`\|`worker`), `label`, optional `task`, `model`, `modelScope` (`agent`\|`session`) | A figure appears. The parent stands in the town square. `task` is the name of what it was asked to do. `model` is present only when known; `modelScope: "session"` means it is the session's default model, not one reported for this agent, and the Lens labels it so. |
+| `agent_info` | `agentId`, any of `task`, `model`, `modelScope` | A fact about an existing agent became known later. |
 | `agent_activity` | `agentId`, `building` (district id or `square`), `action` (`edit`\|`read`\|`run`\|`think`\|`idle`), `file?` (basename), `path?` (repo-relative), `tier?`, `lines?`, `module?`, `detail?` | The figure stands in that district and works. When `path` is present that building is highlighted, and `tier`/`lines` are its current values (an agent's edit can change them). |
 | `input_request` | `requestId`, `agentId`, `question`, `options` (string[], up to 4), `replyChannel` (`lens`\|`terminal`), optional `freeText` (true) | The worker raises its hand and gets a "?" bubble. `terminal` means the card shows "Reply in terminal" and no answer buttons. With `freeText` the card also has a reply field (speech-to-text or keyboard) and the `answer` may be any text up to 1000 characters; without it the answer must be one of `options`. |
 | `input_ack` | `requestId`, `answer` | The session accepted the answer. The card shows "Sent" and closes. |
 | `resume` | `requestId?`, `agentId` | Work resumed. The hand lowers and the bubble clears. |
-| `agent_done` | `agentId` | The worker finished; it leaves the city and frees its place (it returns if it reports activity again). |
+| `agent_done` | `agentId`, `outcome` (`success`\|`failed`\|`cancelled`; absent = `success`) | The worker finished; it leaves the city and frees its place (it returns if it reports activity again). |
 | `session_end` | `sessionId` | The session closed. The city keeps its last state. |
 
 Every feed event also carries `seq`, a number that only grows. A `session_start` whose
@@ -60,13 +61,29 @@ including districts and files added since the session began.
 `building_files` (`building`, `files` string[] max 4: replace the files shown in one building).
 `building_files` is never emitted for v2 sessions.
 
+## Side events (feed -> Lens, not city state)
+
+These describe what stands beside the city. They do not change districts, files or agents.
+
+| type | fields | meaning |
+|------|--------|---------|
+| `preview_update` | `configured`, `status` (`idle`\|`capturing`\|`ok`\|`failed`), `version`, `image` (path on the bridge, `/preview/<version>.png`, `""` before the first capture), `pageUrl`, `width`, `height`, `capturedAt` (ms), `error`, `selector`, `background` (`#rrggbb` computed for `selector`) | The project's own web page, as a screenshot. `version` and `image` always name the last successful capture: on `failed` or `capturing` the Lens keeps showing it and adds the status. `configured: false` means the repository names no page. |
+| `git_graph` | `state` (`ok`\|`no-git`\|`unborn`), `head` {`branch`, `detached`, `sha`}, `truncated`, `lanes`, `commits[]` {`sha`, `short`, `subject`, `parents[]`, `parentsShown[]`, `refs[]`, `isHead`, `isMerge`, `row`, `lane`, `files[]` {`district`, `path`}} | The newest commits (24 at most), newest first. `row`/`lane` place a station; `parentsShown` are the parents inside the window (a merge has two); `files` are the files that commit changed that exist in the city. |
+| `architecture` | `edges[]` {`from`, `to` (district ids), `kind` (`import`\|`folder`), `count`, `example`} | Relations between districts. `import` is a verified import/require between files; `folder` is one folder inside another. Unresolved relations are not sent. |
+| `repo_op` | `op` (`push`\|`pull`\|`clone`\|`commit`), `ok`, `remote`, `district` | An agent ran that git operation and this was its result. Sent once, never replayed. A `commit` is not a `push`. |
+| `instruction_status` | `id`, `state` (`sent`\|`queued`\|`handoff`\|`failed`), `text`, `detail` | What became of an `instruction`. `handoff`: it could not be delivered; the Lens shows `text` to type in the terminal. |
+
+Events sent in answer to `hello` (the snapshot) carry `replayed: true`, except `session_start`.
+The Lens rebuilds state from them and plays no sound or animation for them.
+
 ## Transports (Live)
 
 - Primary: WebSocket `ws://127.0.0.1:8787/`, JSON text frames. The Lens sends `hello` on open and
   receives the current state as ordinary events.
 - Fallback: `GET http://127.0.0.1:8787/poll?since=<seq>` -> `{seq, events[]}`, and
   `POST http://127.0.0.1:8787/answer` with a City -> feed message as JSON body -> `{ok, replies[]}`.
-- Debugging: `GET /city` -> the current `session_start` object; `GET /health`.
+- Images: `GET /preview/<version>.png` -> the screenshot named by `preview_update.image`.
+- Debugging: `GET /city` -> the current `session_start` object; `GET /preview` -> the current `preview_update`; `GET /health`.
 - Both need Lens Studio's Project Settings -> "Allow Experimental API" (plain `ws://`/`http://`).
 
 ## City -> feed
@@ -75,6 +92,8 @@ including districts and files added since the session began.
 |------|--------|---------|
 | `hello` | `client` | Sent on connect; the bridge replays current session state. |
 | `answer` | `requestId`, `answer` | The option the user pinched. Delivered to the session exactly once. |
+| `instruction` | `id`, `agentId`, `text` | A fresh instruction the user confirmed in the Lens, for the parent agent. Answered by `instruction_status` with the same `id`. |
+| `preview_refresh` | | Take a new screenshot of the project's page now. |
 
 Rules the city relies on:
 

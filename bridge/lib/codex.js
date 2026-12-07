@@ -12,12 +12,16 @@ const http = require("http");
 const WebSocket = require("ws");
 const { Inventory, relativeToRepo } = require("./inventory");
 const { agentFile, agentFileDone } = require("./files");
+const { gitOpOf } = require("./ops");
 
 const PARENT = "parent";
 const MAX_LENS_OPTIONS = 4; // the card shows up to four
 
 class CodexAdapter {
-  constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false }) {
+  constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false, onInstruction = null }) {
+    this.onInstruction = onInstruction || (() => {}); // (id, state, text, detail)
+    this.turnActive = false; // the parent thread is in a turn
+    this.queued = []; // instructions waiting for that turn to end: [{id, text}]
     this.city = city;
     this.log = log;
     this.lensConnected = lensConnected;
@@ -142,7 +146,7 @@ class CodexAdapter {
       const res = await this.rpc("thread/resume", { threadId, excludeTurns: true });
       const thread = res.thread || { id: threadId };
       if (thread.parentThreadId) return; // a child; its root will pull it in
-      this._bindRoot(thread);
+      this._bindRoot({ ...thread, model: res.model || thread.model });
     } catch (e) {
       // "no rollout found" until the first turn has been written; try again next round.
     }
@@ -164,13 +168,44 @@ class CodexAdapter {
       districts,
       root: this.inventory.root,
     });
-    this.city.spawn(PARENT, "parent", "Parent");
+    this.city.spawn(PARENT, "parent", "Parent", { task: this.prompt ? clip(this.prompt, 60) : "", model: thread.model || "", modelScope: "session" });
+  }
+
+  // ---- instructions from the Lens -------------------------------------------
+  // The app-server starts a turn on a thread on request, so an instruction is a
+  // new turn: at once when the parent is idle, after its current turn otherwise.
+
+  /** -> "sent" | "queued" | "handoff" */
+  instruct(id, text) {
+    if (!this.rootId) return this._status(id, "handoff", text, "No Codex session is attached. Type it in the terminal.");
+    if (this.turnActive) {
+      this.queued.push({ id, text });
+      return this._status(id, "queued", text, "Codex gets it when its current turn ends.");
+    }
+    this._startTurn(id, text);
+    return "sent";
+  }
+
+  _status(id, state, text, detail) {
+    this.log("instruction", id, state, text);
+    this.onInstruction(id, state, text, detail);
+    return state;
+  }
+
+  _startTurn(id, text) {
+    this.turnActive = true;
+    this.rpc("turn/start", { threadId: this.rootId, input: [{ type: "text", text, text_elements: [] }] })
+      .then(() => this._status(id, "sent", text, "Codex is starting on it."))
+      .catch((e) => {
+        this.turnActive = false;
+        this._status(id, "failed", text, "Codex did not take it: " + String(e && e.message ? e.message : e));
+      });
   }
 
   /** Unattended run: the bridge starts the thread and sends one prompt. */
   async _drive() {
     const started = await this.rpc("thread/start", { cwd: this.cwd, approvalPolicy: "never", sandbox: "workspace-write" });
-    this._bindRoot(started.thread);
+    this._bindRoot({ ...started.thread, model: started.model || (started.thread && started.thread.model) });
     const params = { threadId: this.rootId, input: [{ type: "text", text: this.prompt, text_elements: [] }] };
     if (this.planMode) {
       params.collaborationMode = { mode: "plan", settings: { model: started.model, reasoning_effort: started.reasoningEffort || null, developer_instructions: null } };
@@ -221,11 +256,19 @@ class CodexAdapter {
     }
 
     if (method === "turn/started") {
+      if (agentId === PARENT) this.turnActive = true;
       return this.city.activity(agentId, { building: agentId === PARENT ? "square" : null, action: "think" });
     }
     if (method === "turn/completed") {
-      if (agentId === PARENT) this.city.activity(PARENT, { building: "square", action: "idle" });
-      else this.city.done(agentId);
+      const status = String((p.turn && p.turn.status) || "");
+      if (agentId === PARENT) {
+        this.turnActive = false;
+        this.city.activity(PARENT, { building: "square", action: "idle" });
+        const next = this.queued.shift();
+        if (next) this._startTurn(next.id, next.text);
+      } else {
+        this.city.done(agentId, /fail|error/i.test(status) ? "failed" : /interrupt|cancel/i.test(status) ? "cancelled" : "success");
+      }
       return;
     }
     if (method === "item/started" || method === "item/completed") {
@@ -243,9 +286,11 @@ class CodexAdapter {
       } else if (item.type === "commandExecution" && method === "item/started") {
         const failed = false;
         this.city.activity(agentId, { action: "run", detail: clip(item.command), failed });
-      } else if (item.type === "commandExecution" && method === "item/completed" && item.exitCode) {
+      } else if (item.type === "commandExecution" && method === "item/completed") {
+        const op = gitOpOf(item.command);
+        if (op) this.city.repoOp(op.op, !item.exitCode, { remote: op.remote });
         // A failing command is activity, never a request for a decision.
-        this.city.activity(agentId, { action: "run", detail: "failed: " + clip(item.command) });
+        if (item.exitCode) this.city.activity(agentId, { action: "run", detail: "failed: " + clip(item.command) });
       } else if (item.type === "subAgentActivity" && item.agentThreadId) {
         // Observed on codex-cli 0.171.0: this item on the parent thread is how a
         // child is announced; the child's own events then arrive unasked.
@@ -254,7 +299,7 @@ class CodexAdapter {
           void this._adoptChild({ id: item.agentThreadId, agentNickname: name.charAt(0).toUpperCase() + name.slice(1) }, false);
         } else if (item.kind === "completed" || item.kind === "interrupted") {
           const child = this._agentFor(item.agentThreadId);
-          if (child) this.city.done(child);
+          if (child) this.city.done(child, item.kind === "interrupted" ? "cancelled" : "success");
         }
       } else if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
         for (const id of item.receiverThreadIds || []) {

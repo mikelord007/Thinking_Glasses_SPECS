@@ -5,6 +5,7 @@
 // inside a subagent; without it the call belongs to the parent.
 const { Inventory, relativeToRepo } = require("./inventory");
 const { agentFile, agentFileDone } = require("./files");
+const { gitOpOf } = require("./ops");
 
 const PARENT = "parent";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -14,14 +15,21 @@ const LENS_ANSWER_WAIT_MS = 9 * 60 * 1000; // stays under the 600 s hook timeout
 const MAX_LENS_OPTIONS = 4; // AskUserQuestion offers 2-4 options; the card shows up to four
 
 class ClaudeAdapter {
-  constructor(city, log, { lensConnected }) {
+  /** `holdStopMs`: keep each finished turn open this long so a Lens instruction can start the next one. */
+  constructor(city, log, { lensConnected, holdStopMs = 0, onInstruction = null }) {
     this.city = city;
     this.log = log;
     this.lensConnected = lensConnected;
+    this.holdStopMs = holdStopMs;
+    this.onInstruction = onInstruction || (() => {}); // (id, state, text, detail)
+    this.model = "";
+    this.busy = false; // between a prompt and the Stop that ends its turn
+    this.queued = []; // instructions waiting for the turn to end: [{id, text}]
+    this.heldStop = null; // resolver of a Stop hook kept open for an instruction
     this.sessionId = null;
     this.root = null;
     this.inventory = null;
-    this.pendingLabels = []; // descriptions from the parent's Agent tool calls, oldest first
+    this.pendingSpawns = []; // {description, model} from the parent's Agent tool calls, oldest first
     this.labelCounts = new Map();
     this.lensAnswers = new Map(); // requestId -> answer returned to the session from the Lens
     this.awaitingResume = null; // requestId whose answer is in, waiting for work to continue
@@ -40,31 +48,48 @@ class ClaudeAdapter {
       this.awaitingResume = null;
     }
 
+    if (p.model && p.model !== this.model) {
+      // Only SessionStart carries a model, and it is the session's, not a subagent's.
+      this.model = String(p.model);
+      this.city.info(PARENT, { model: this.model, modelScope: "session" });
+    }
+
     switch (event) {
       case "UserPromptSubmit":
+        this.busy = true;
+        if (!isHarnessNotice(p.prompt)) this.city.info(PARENT, { task: clip(p.prompt, 60) });
         // Harness notices (e.g. a finished background subagent) also arrive as prompts.
         this.city.activity(PARENT, { building: "square", action: "think", detail: isHarnessNotice(p.prompt) ? "" : clip(p.prompt) });
         return undefined;
-      case "SubagentStart":
-        this.city.spawn(agentId, "worker", this._labelFor(p.agent_type));
+      case "SubagentStart": {
+        const pending = this.pendingSpawns.shift() || {};
+        const label = this._labelFor(pending.description || p.agent_type);
+        // A subagent runs on the model its Agent call named, else on the session's.
+        const model = pending.model || this.model;
+        this.city.spawn(agentId, "worker", label, { task: pending.description || "", model, modelScope: pending.model ? "agent" : "session" });
         return undefined;
+      }
       case "SubagentStop":
         this.city.done(agentId);
         return undefined;
       case "PreToolUse":
+        if (agentId === PARENT) this.busy = true; // also covers a session joined mid-turn
         return this._preTool(p, agentId);
       case "PostToolUse":
         if (p.tool_name === "AskUserQuestion") this._questionAnswered(p);
         else if (EDIT_TOOLS.has(p.tool_name)) agentFileDone(this.city, this.inventory, agentId, this._rel(p.tool_input));
+        else if (p.tool_name === "Bash") this._gitOp(p, true);
         return undefined;
       case "PostToolUseFailure":
+        if (p.tool_name && p.tool_name !== "Bash") return undefined;
         // A failed command is activity, never a request for a decision.
         this.city.activity(agentId, { action: "run", detail: "failed: " + clip(p.tool_input && p.tool_input.command) });
+        this._gitOp(p, false);
         return undefined;
       case "Stop":
-        this.city.activity(PARENT, { building: "square", action: "idle" });
-        return undefined;
+        return this._stop(p);
       case "SessionEnd":
+        this._releaseStop(undefined);
         this.city.end();
         this.sessionId = null;
         return undefined;
@@ -80,8 +105,11 @@ class ClaudeAdapter {
     this.sessionId = p.session_id;
     this.root = p.cwd || process.cwd();
     this.inventory = Inventory.for(this.root).scan();
-    this.pendingLabels = [];
+    this.pendingSpawns = [];
     this.labelCounts.clear();
+    this.busy = false;
+    this.queued = [];
+    this._releaseStop(undefined);
     this.lensAnswers.clear();
     this.awaitingResume = null;
     const districts = this.inventory.districts();
@@ -98,8 +126,8 @@ class ClaudeAdapter {
     return true;
   }
 
-  _labelFor(agentType) {
-    const base = this.pendingLabels.shift() || agentType || "Worker";
+  _labelFor(name) {
+    const base = name || "Worker";
     const n = (this.labelCounts.get(base) || 0) + 1;
     this.labelCounts.set(base, n);
     return n > 1 ? `${base} ${n}` : base;
@@ -110,7 +138,7 @@ class ClaudeAdapter {
     const input = p.tool_input || {};
     if (tool === "AskUserQuestion") return this._question(p, agentId);
     if (SPAWN_TOOLS.has(tool)) {
-      if (input.description) this.pendingLabels.push(String(input.description));
+      this.pendingSpawns.push({ description: input.description ? String(input.description) : "", model: input.model ? String(input.model) : "" });
       this.city.activity(agentId, { action: "think", detail: "delegating: " + clip(input.description) });
       return undefined;
     }
@@ -167,6 +195,73 @@ class ClaudeAdapter {
     };
   }
 
+  /** A finished shell command that was a git push / pull / clone / commit. */
+  _gitOp(p, ok) {
+    const op = gitOpOf(p.tool_input && p.tool_input.command);
+    if (op) this.city.repoOp(op.op, ok, { remote: op.remote });
+  }
+
+  // ---- instructions from the Lens ---------------------------------------------
+  //
+  // Claude Code has no call that starts a turn in a terminal session from
+  // outside. What it does have is the Stop hook: answering it with
+  // {decision: "block", reason} makes the session carry on with `reason`.
+  // So an instruction is delivered when a turn ends: at once if a Stop is being
+  // held open (`holdStopMs`), at the next Stop if the session is working, and
+  // otherwise it is handed back to be typed in the terminal.
+
+  /** -> "sent" | "queued" | "handoff" */
+  instruct(id, text) {
+    if (!this.sessionId) return this._status(id, "handoff", text, "No Claude session is attached. Type it in the terminal.");
+    if (this.heldStop) {
+      this._status(id, "sent", text, "Claude is starting on it.");
+      this._releaseStop(continueWith(text));
+      return "sent";
+    }
+    if (this.busy) {
+      this.queued.push({ id, text });
+      return this._status(id, "queued", text, "Claude gets it when its current turn ends.");
+    }
+    return this._status(id, "handoff", text, "Claude is idle and cannot be started from here. Type it in the terminal.");
+  }
+
+  _status(id, state, text, detail) {
+    this.log("instruction", id, state, text);
+    this.onInstruction(id, state, text, detail);
+    return state;
+  }
+
+  _releaseStop(output) {
+    const held = this.heldStop;
+    this.heldStop = null;
+    if (held) {
+      clearTimeout(held.timer);
+      held.resolve(output);
+    }
+  }
+
+  async _stop(p) {
+    const next = this.queued.shift();
+    if (next) {
+      this._status(next.id, "sent", next.text, "Claude is starting on it.");
+      return continueWith(next.text);
+    }
+    this.busy = false;
+    this.city.activity(PARENT, { building: "square", action: "idle" });
+    if (!(this.holdStopMs > 0) || !this.lensConnected()) return undefined;
+    // Keep the turn's end open for a while: an instruction confirmed in the Lens starts the next turn.
+    this._releaseStop(undefined);
+    const output = await new Promise((resolve) => {
+      const timer = setTimeout(() => this._releaseStop(undefined), this.holdStopMs);
+      this.heldStop = { resolve, timer };
+    });
+    if (output) {
+      this.busy = true;
+      this.city.activity(PARENT, { building: "square", action: "think", detail: "new instruction" });
+    }
+    return output;
+  }
+
   /** PostToolUse for AskUserQuestion: the session now holds an answer. */
   _questionAnswered(p) {
     const requestId = p.tool_use_id;
@@ -182,6 +277,10 @@ class ClaudeAdapter {
     }
     this.awaitingResume = requestId;
   }
+}
+
+function continueWith(text) {
+  return { decision: "block", reason: `New instruction from the user, sent from Thinking Glasses: ${text}` };
 }
 
 function isHarnessNotice(prompt) {

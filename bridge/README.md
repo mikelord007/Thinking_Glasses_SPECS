@@ -28,6 +28,22 @@ words, spoken (the field's microphone) or typed. Several questions at once, or a
 multi-select question, show "Reply in terminal". The card shows "Sent" only
 after the session reports the answer back.
 
+An instruction confirmed in the Lens (for example a sampled colour) reaches Claude
+Code when a turn ends, because the Stop hook is the only place a terminal session
+accepts one from outside:
+
+- while Claude is working, the instruction is **queued** and starts the next turn
+  as soon as the current one ends;
+- with `node server.js --claude-hold-stop 120`, each finished turn is kept open
+  for that many seconds, so an instruction sent in that window is **sent** at
+  once (the terminal shows the turn as still running meanwhile);
+- otherwise Claude is idle and cannot be started from here: the Lens shows the
+  exact text as a **handoff** to type in the terminal.
+
+`git push`, `git pull`, `git clone` and `git commit` run by an agent are reported
+with their real result (this needs the `PostToolUse` hook for `Bash` from the
+example settings).
+
 ## One Codex session
 
 1. Start the bridge: `node server.js --provider codex`
@@ -39,7 +55,27 @@ For an unattended run, let the bridge start the thread itself:
 `node server.js --provider codex --codex-cwd <repo> --codex-prompt "<task>"`
 (add `--codex-plan` for Plan mode, the only mode where Codex asks questions).
 
+An instruction confirmed in the Lens starts a new turn on the Codex thread
+(`turn/start`): at once when Codex is idle, after the current turn otherwise.
+This is the provider where a Lens instruction needs no terminal step.
+
 Run one provider at a time.
+
+## The project's own web page
+
+Put this in the project the agent works on, as `.thinking-glasses.json`:
+
+```json
+{ "preview": { "url": "http://127.0.0.1:5173/", "width": 960, "height": 640, "selector": "body", "waitMs": 300 } }
+```
+
+(or start the bridge with `--preview-url http://127.0.0.1:5173/`). The bridge
+opens that page in the Edge or Chrome already installed (through
+`playwright-core`, no browser download), takes a screenshot at that viewport and
+reads the computed background colour of `selector`. It takes a new one when the
+session starts, about a second after any edit, and when the Lens asks (Refresh).
+Only loopback addresses are accepted. If the page cannot be loaded, the last good
+screenshot stays and the status says why. Screenshots live in `logs/preview/`.
 
 ## No coding agent
 
