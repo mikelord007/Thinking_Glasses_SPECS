@@ -41,7 +41,7 @@ export class TGMenuShowcaseScenario extends Scenario {
       await sleep(1500)
     } else if (stage === "open") {
       await interactor.pinch("MenuLauncher")
-      await interactor.pointAt(MENU_ENTRY.show)
+      await interactor.pointAt(MENU_ENTRY.git)
     } else if (stage === "away") {
       pin.set(EYE_WORLD.add(new vec3(-100, 10, 15)), EYE_WORLD)
       await sleep(1200)
