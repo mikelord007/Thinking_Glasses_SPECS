@@ -122,6 +122,9 @@ export class ThinkingGlassesRadialMenu {
   private sessionOpen = false;
   /** Time the wheel opened: a pinch has to start after it to select anything. */
   private openedAt = -1;
+  /** Auto-collapse: a pinch with no known target is in progress; collapse time once it ended (-1 = none). */
+  private nullPinch = false;
+  private collapseAfter = -1;
   private armed: { [id: string]: boolean } = {};
   private highlighted = "";
   private placed = false;
@@ -283,6 +286,8 @@ export class ThinkingGlassesRadialMenu {
     this.setSessionOpen(false);
     this.open = true;
     this.openedAt = getTime();
+    this.nullPinch = false;
+    this.collapseAfter = -1;
     this.armed = {};
     this.setHighlighted("");
     this.renderEntries();
@@ -414,6 +419,15 @@ export class ThinkingGlassesRadialMenu {
       const was = this.lastTrigger.get(it) === true;
       this.lastTrigger.set(it, down);
       if (down && !was) this.onAnyPinch(it.currentInteractable);
+      if (!down && was && this.nullPinch) {
+        // A pinch on nothing we could name: decide next frame, after the target's own release ran.
+        this.nullPinch = false;
+        this.collapseAfter = getTime();
+      }
+    }
+    if (this.collapseAfter >= 0 && getTime() > this.collapseAfter) {
+      this.collapseAfter = -1;
+      if (this.open) this.collapseWheel();
     }
   }
 
@@ -421,8 +435,14 @@ export class ThinkingGlassesRadialMenu {
     if (!this.open) return;
     // The opening pinch (and anything in the frame it lands in) never closes the wheel again.
     if (getTime() <= this.openedAt) return;
-    const so = target ? target.sceneObject : null;
-    if (so && (isUnder(so, this.wheel) || isUnder(so, this.launcher.sceneObject))) return;
+    const so = target && !isNull(target) ? target.sceneObject : null;
+    if (!so) {
+      // No target at the pinch's start (some interactors report it late): an entry or the launcher
+      // released by this pinch closes the wheel itself; anything else collapses it once it ends.
+      this.nullPinch = true;
+      return;
+    }
+    if (isUnder(so, this.wheel) || isUnder(so, this.launcher.sceneObject)) return;
     this.collapseWheel();
   }
 
