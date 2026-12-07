@@ -11,6 +11,9 @@ import {TGOwnWordsScenario} from "./TGOwnWordsScenario"
 import {TGAgentCardScenario} from "./TGAgentCardScenario"
 import {TGColorFromRoomScenario} from "./TGColorFromRoomScenario"
 import {TGLiveColorLoopScenario} from "./TGLiveColorLoopScenario"
+import {TGGitAndArchitectureScenario} from "./TGGitAndArchitectureScenario"
+import {TGEffectsAndSettingsScenario} from "./TGEffectsAndSettingsScenario"
+import {TGEffectsShowcaseScenario} from "./TGEffectsShowcaseScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -26,6 +29,9 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c6-answer-in-own-words", typename: TGOwnWordsScenario.getTypeName()},
     {id: "c7-agent-card-and-chips", typename: TGAgentCardScenario.getTypeName()},
     {id: "c8-color-from-room", typename: TGColorFromRoomScenario.getTypeName()},
+    {id: "c9-git-and-architecture", typename: TGGitAndArchitectureScenario.getTypeName()},
+    {id: "c10-effects-and-settings", typename: TGEffectsAndSettingsScenario.getTypeName()},
     {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
+    {id: "show-effects", typename: TGEffectsShowcaseScenario.getTypeName()},
   ]
 }

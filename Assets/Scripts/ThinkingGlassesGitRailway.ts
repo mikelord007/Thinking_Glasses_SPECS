@@ -40,11 +40,13 @@ const BED_X0 = -17.25;
 const BED_X1 = 17.25;
 const BED_TOP = 0.6;
 const LANE_GAP = 1.5;
+const ELEVATION_CM = 12;                 // height of the bed above the desk
+const PILLAR_XS = [-15, -5, 5, 15];
 const MAX_LANES = 4;
 const MAX_STATIONS = 24;
 const RUN_SPAN = 32;                     // stations spread over at most this much x
 const RUN_CENTER_X = 0.5;                // shifted right: room for stubs / "…" at the left
-const MAX_SPACING = 1.5;
+const MAX_SPACING = 3.2;                 // a short history spreads out so stations are easy to pinch
 
 const PLATFORM_HW = 0.5;
 const PLATFORM_HH = 0.075;
@@ -123,7 +125,21 @@ export class ThinkingGlassesGitRailway {
     this.parent = parent;
     this.material = material;
     this.root = makeChild(parent, GitRailwayNames.root);
+    // An elevated line: the bed rides above the back row's skyline and name plates,
+    // so a seated viewer sees every station over the city.
+    this.root.getTransform().setLocalPosition(new vec3(0, ELEVATION_CM, 0));
+    this.buildViaduct(material);
     this.root.enabled = false;
+  }
+
+  /** Pillars from the desk up to the bed, so the line reads as a viaduct and not as floating track. */
+  private buildViaduct(material: Material): void {
+    const part = new MeshPart();
+    for (let i = 0; i < PILLAR_XS.length; i++) {
+      part.box(PILLAR_XS[i], -ELEVATION_CM / 2, -17, 0.35, ELEVATION_CM / 2, 0.35, Palette.white);
+      part.box(PILLAR_XS[i], -0.15, -17, 0.9, 0.15, 0.6, Palette.white);
+    }
+    part.attachTo(makeChild(this.root, "GitRailway_Viaduct"), material);
   }
 
   setGraph(e: GitGraphEvent): void {

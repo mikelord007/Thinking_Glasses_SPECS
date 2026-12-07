@@ -721,6 +721,10 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   getChimePlayCount(): number {
     return this.started ? this.attention.getChimePlayCount() : 0;
   }
+  /** Volume the request chime plays at right now (0 while muted). */
+  getChimeVolume(): number {
+    return this.started ? this.attention.chimeVolume : 0;
+  }
   /** The boards, graphs, effects and settings beside the city. */
   getViews(): ThinkingGlassesSideViews {
     return this.views;

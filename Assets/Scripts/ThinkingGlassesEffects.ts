@@ -259,9 +259,12 @@ export class ThinkingGlassesEffects {
     if (!isNull(this.labelRoot)) this.labelRoot.enabled = false;
   }
 
+  /** 1 normally; 0 holds every effect where it is (used to look at one mid-flight). */
+  timeScale: number = 1;
+
   update(dt: number, cameraWorld: vec3): void {
     if (isNull(this.root)) return;
-    const step = Math.max(0, Math.min(dt, 0.1));
+    const step = Math.max(0, Math.min(dt, 0.1)) * this.timeScale;
     const camLocal = this.root.getTransform().getInvertedWorldTransform().multiplyPoint(cameraWorld);
 
     for (let i = 0; i < this.active.length; i++) {
