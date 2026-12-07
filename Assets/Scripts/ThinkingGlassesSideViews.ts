@@ -26,23 +26,26 @@ import { ColorSampler, hexOf, instructionFor, sameColor } from "./ThinkingGlasse
 import { ExitOutcome, SoundMode, ThinkingGlassesEffects } from "./ThinkingGlassesEffects";
 import { CITY_W, parentSpotLocal } from "./ThinkingGlassesCityLayout";
 import { RepoOpEvent } from "./ThinkingGlassesProtocol";
+import { ThinkingGlassesPedestal } from "./ThinkingGlassesPedestal";
+import { THEMES, ThemeId, isThemeId } from "./ThinkingGlassesTheme";
 
 const roomFixture = requireAsset("../Textures/RoomFixture.png") as Texture;
 
-export type DockView = "web" | "color" | "git" | "architecture" | "settings";
+export type DockView = "web" | "color" | "git" | "model" | "architecture" | "settings";
 
 const DOCK_ITEMS: { id: DockView; label: string; name: string; w: number }[] = [
-  { id: "web", label: "Web", name: "DockWeb", w: 5 },
-  { id: "color", label: "Color", name: "DockColor", w: 5.2 },
-  { id: "git", label: "Git", name: "DockGit", w: 4.4 },
-  { id: "architecture", label: "Architecture", name: "DockArchitecture", w: 8.6 },
-  { id: "settings", label: "Settings", name: "DockSettings", w: 6.4 },
+  { id: "web", label: "Web", name: "DockWeb", w: 3.9 },
+  { id: "color", label: "Color", name: "DockColor", w: 4.7 },
+  { id: "git", label: "Git", name: "DockGit", w: 3.5 },
+  { id: "model", label: "3D", name: "DockModel", w: 3.2 },
+  { id: "architecture", label: "Architecture", name: "DockArchitecture", w: 8.4 },
+  { id: "settings", label: "Settings", name: "DockSettings", w: 6.0 },
 ];
 const DOCK_BUTTON_H = 3;
-const DOCK_GAP = 0.4;
+const DOCK_GAP = 0.3;
 const DOCK_PAD_X = 0.4;
 const DOCK_PAD_Y = 0.5;
-const DOCK_W = 32; // 5 + 5.2 + 4.4 + 8.6 + 6.4 + 4 * 0.4 + 2 * 0.4
+const DOCK_W = 32; // 3.9 + 4.7 + 3.5 + 3.2 + 8.4 + 6.0 + 5 * 0.3 + 2 * 0.4
 const DOCK_H = DOCK_BUTTON_H + 2 * DOCK_PAD_Y;
 const MODE_BAR_H = 6;
 /** The dock lies flatter than the mode bar, like the front lip of a console. */
@@ -63,12 +66,6 @@ const SENT_HOLD_SEC = 2.6;
 /** Bottom centre of the settings card, city-local cm: above the dock, right of the city. */
 const SETTINGS_LOCAL = new vec3(CITY_W / 2 + 9, 17, 8);
 
-export type ThemeId = "classic" | "christmas" | "halloween";
-export const THEMES: { id: ThemeId; label: string }[] = [
-  { id: "classic", label: "Classic" },
-  { id: "christmas", label: "Christmas" },
-  { id: "halloween", label: "Halloween" },
-];
 const SOUND_MODES: { id: SoundMode; label: string }[] = [
   { id: "all", label: "All sounds" },
   { id: "requests", label: "Requests only" },
@@ -114,6 +111,7 @@ export class ThinkingGlassesSideViews {
   private colorCard: ThinkingGlassesInfoCard;
   private railway: ThinkingGlassesGitRailway;
   private overlay: ThinkingGlassesArchitectureOverlay;
+  private pedestal: ThinkingGlassesPedestal;
   private commitMarks: SceneObject | null = null;
   private commitMarkCount: number = 0;
   private effects: ThinkingGlassesEffects;
@@ -183,6 +181,16 @@ export class ThinkingGlassesSideViews {
       return d && top ? { top: top, name: d.name } : null;
     });
     this.effects = new ThinkingGlassesEffects(deps.cityRoot, deps.material);
+    this.pedestal = new ThinkingGlassesPedestal({
+      cityRoot: deps.cityRoot, uiRoot: deps.uiRoot, material: deps.material, camera: deps.camera,
+      toWorld: (local) => this.deps.city.localToWorld(local),
+      getFileBase: () => {
+        const feed = this.deps.getFeed();
+        return feed ? feed.getFileBase() : "";
+      },
+      isLive: () => this.deps.isLive(),
+    });
+    this.pedestal.onClose = () => this.setPedestalOpen(false);
     this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: 21, rows: 3, buttons: 3, viewDistanceCm: 85 });
     this.settingsCard.onClose = () => this.setSettingsOpen(false);
     this.settingsCard.onButton = (id) => this.cycleSetting(id);
@@ -194,6 +202,9 @@ export class ThinkingGlassesSideViews {
 
   handle(e: SideEvent): void {
     switch (e.type) {
+      case "model_update":
+        this.pedestal.handle(e);
+        break;
       case "preview_update":
         this.onPreview(e);
         break;
@@ -233,6 +244,7 @@ export class ThinkingGlassesSideViews {
     this.selectCommit("");
     this.railway.setGraph({ type: "git_graph", seq: 0, state: "no-git", branch: "", detached: false, truncated: false, lanes: 1, commits: [] });
     this.overlay.setEdges([]);
+    this.pedestal.reset();
     this.overlay.selectDistrict("");
     this.effects.clear();
     this.opLog = [];
@@ -245,6 +257,7 @@ export class ThinkingGlassesSideViews {
     this.railway.update(dt, camera);
     this.overlay.update(dt, camera);
     this.effects.update(dt, camera);
+    this.pedestal.update(dt);
     if (this.sentTimer > 0) {
       this.sentTimer -= dt;
       if (this.sentTimer <= 0) {
@@ -265,6 +278,7 @@ export class ThinkingGlassesSideViews {
     } else if (view === "git") this.setRailwayVisible(!this.railway.isVisible());
     else if (view === "architecture") this.setArchitectureActive(!this.overlay.isActive());
     else if (view === "settings") this.setSettingsOpen(!this.settingsOpen);
+    else if (view === "model") this.setPedestalOpen(!this.pedestal.isOpen());
     this.renderDock();
   }
 
@@ -273,7 +287,13 @@ export class ThinkingGlassesSideViews {
     if (view === "color") return this.colorOpen;
     if (view === "git") return this.railway.isVisible();
     if (view === "architecture") return this.overlay.isActive();
+    if (view === "model") return this.pedestal.isOpen();
     return this.settingsOpen;
+  }
+
+  private setPedestalOpen(open: boolean): void {
+    this.pedestal.setOpen(open);
+    this.renderDock();
   }
 
   private buildDock(): void {
@@ -687,7 +707,7 @@ export class ThinkingGlassesSideViews {
       const theme = store.getString(KEY_THEME);
       if (sound === "all" || sound === "requests" || sound === "mute") this.settings.sound = sound;
       if (store.has(KEY_REDUCED)) this.settings.reducedEffects = store.getBool(KEY_REDUCED);
-      if (theme === "classic" || theme === "christmas" || theme === "halloween") this.settings.theme = theme;
+      if (isThemeId(theme)) this.settings.theme = theme;
     } catch (err) {
       print("[ThinkingGlasses] settings could not be read: " + err);
     }
@@ -743,6 +763,9 @@ export class ThinkingGlassesSideViews {
   }
   getOverlay(): ThinkingGlassesArchitectureOverlay {
     return this.overlay;
+  }
+  getPedestal(): ThinkingGlassesPedestal {
+    return this.pedestal;
   }
   getEffects(): ThinkingGlassesEffects {
     return this.effects;

@@ -233,8 +233,29 @@ export interface InstructionStatusEvent extends BaseEvent {
   detail: string;
 }
 
-export type SideEvent = RepoOpEvent | PreviewUpdateEvent | GitGraphEvent | ArchitectureEvent | InstructionStatusEvent;
-const SIDE_TYPES: string[] = ["repo_op", "preview_update", "git_graph", "architecture", "instruction_status"];
+/** The project's 3D output (an exported .glb / self-contained .gltf), served by the bridge. */
+export interface ModelUpdateEvent extends BaseEvent {
+  type: "model_update";
+  configured: boolean;
+  /** The file on disk now. version/url always name the last good file. */
+  state: "none" | "missing" | "ok" | "too_large" | "error";
+  /** Folder name of the project the model comes from. */
+  repo: string;
+  path: string;
+  file: string;
+  size: number;
+  maxBytes: number;
+  /** 0 = no good file yet. */
+  version: number;
+  /** Path on the bridge, e.g. "/model/2.glb?t=…"; "" when there is none. */
+  url: string;
+  format: string;
+  changedAt: number;
+  error: string;
+}
+
+export type SideEvent = RepoOpEvent | PreviewUpdateEvent | ModelUpdateEvent | GitGraphEvent | ArchitectureEvent | InstructionStatusEvent;
+const SIDE_TYPES: string[] = ["repo_op", "preview_update", "model_update", "git_graph", "architecture", "instruction_status"];
 export function isSideEvent(e: FeedEvent): e is SideEvent {
   return SIDE_TYPES.indexOf(e.type) >= 0;
 }
@@ -562,6 +583,17 @@ function parseEventBody(m: any): FeedEvent | null {
         width: Math.max(1, int(m.width, 1024)), height: Math.max(1, int(m.height, 640)),
         capturedAt: typeof m.capturedAt === "number" ? m.capturedAt : 0,
         error: str(m.error), selector: str(m.selector), background: str(m.background),
+      };
+    }
+    case "model_update": {
+      const st = str(m.state);
+      return {
+        type: "model_update", seq, configured: m.configured === true,
+        state: st === "missing" || st === "ok" || st === "too_large" || st === "error" ? st : m.configured === true ? "error" : "none",
+        repo: str(m.repo), path: str(m.path), file: str(m.file),
+        size: Math.max(0, int(m.size, 0)), maxBytes: Math.max(0, int(m.maxBytes, 0)),
+        version: Math.max(0, int(m.version, 0)), url: str(m.url), format: str(m.format),
+        changedAt: typeof m.changedAt === "number" ? m.changedAt : 0, error: str(m.error),
       };
     }
     case "git_graph": {

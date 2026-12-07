@@ -14,6 +14,11 @@ import {TGLiveColorLoopScenario} from "./TGLiveColorLoopScenario"
 import {TGGitAndArchitectureScenario} from "./TGGitAndArchitectureScenario"
 import {TGEffectsAndSettingsScenario} from "./TGEffectsAndSettingsScenario"
 import {TGEffectsShowcaseScenario} from "./TGEffectsShowcaseScenario"
+import {TGReplayCuesScenario} from "./TGReplayCuesScenario"
+import {TGThemeScenario} from "./TGThemeScenario"
+import {TGThemeShowcaseScenario} from "./TGThemeShowcaseScenario"
+import {TGPedestalScenario} from "./TGPedestalScenario"
+import {TGLivePedestalScenario} from "./TGLivePedestalScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -31,7 +36,12 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c8-color-from-room", typename: TGColorFromRoomScenario.getTypeName()},
     {id: "c9-git-and-architecture", typename: TGGitAndArchitectureScenario.getTypeName()},
     {id: "c10-effects-and-settings", typename: TGEffectsAndSettingsScenario.getTypeName()},
+    {id: "c11-themes", typename: TGThemeScenario.getTypeName()},
+    {id: "c12-pedestal", typename: TGPedestalScenario.getTypeName()},
+    {id: "c13-replay-cues", typename: TGReplayCuesScenario.getTypeName()},
     {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
+    {id: "live-pedestal", typename: TGLivePedestalScenario.getTypeName()},
     {id: "show-effects", typename: TGEffectsShowcaseScenario.getTypeName()},
+    {id: "show-theme", typename: TGThemeShowcaseScenario.getTypeName()},
   ]
 }
