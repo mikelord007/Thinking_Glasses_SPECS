@@ -19,6 +19,19 @@
 
 import { hashString } from "./ThinkingGlassesProtocol";
 
+/**
+ * How districts are laid out: "classic" (one fixed lot per district) or
+ * "streets" (ThinkingGlassesStreetsLayout: blocks along an avenue and streets).
+ */
+export type LayoutId = "classic" | "streets";
+export const LAYOUTS: { id: LayoutId; label: string }[] = [
+  { id: "classic", label: "Classic" },
+  { id: "streets", label: "Streets" },
+];
+export function isLayoutId(id: string): id is LayoutId {
+  return id === "classic" || id === "streets";
+}
+
 export const CITY_W = 35;
 export const CITY_D = 25;
 export const STREET_W = 1.2;
@@ -203,8 +216,13 @@ export class SlotAllocator {
 
   assign(agentId: string, lot: number): vec3 {
     const place = isLot(lot) ? lot : SQUARE_SLOT;
+    return this.assignWith(agentId, place, (index) => spotLocal(place, index));
+  }
+
+  /** Same rules for any keyed place whose spots another layout computes. */
+  assignWith(agentId: string, place: number, spot: (index: number) => vec3): vec3 {
     const cur = this.taken[agentId];
-    if (cur && cur.slot === place) return spotLocal(place, cur.index);
+    if (cur && cur.slot === place) return spot(cur.index);
 
     const used: { [index: number]: boolean } = {};
     for (const id in this.taken) {
@@ -213,7 +231,7 @@ export class SlotAllocator {
     let index = 0;
     while (used[index]) index++;
     this.taken[agentId] = { slot: place, index };
-    return spotLocal(place, index);
+    return spot(index);
   }
 
   release(agentId: string): void {

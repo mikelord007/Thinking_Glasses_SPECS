@@ -46,18 +46,22 @@ export class ThinkingGlassesThemeDecor {
     this.root = makeChild(cityRoot, "ThemeDecor");
   }
 
-  /** Rebuild for a theme. Reduced effects shows no falling snow. */
-  setTheme(theme: ThemeDef, reducedEffects: boolean): void {
+  /**
+   * Rebuild for a theme. Reduced effects shows no falling snow. `lanternSpots`
+   * replaces the theme's lantern spots when the city uses another layout.
+   */
+  setTheme(theme: ThemeDef, reducedEffects: boolean, lanternSpots?: number[][] | null): void {
     if (isNull(this.root)) return;
     this.setFlakeCount(reducedEffects ? 0 : theme.decor.snowflakes);
 
     if (this.lanterns && !isNull(this.lanterns)) this.lanterns.destroy();
     this.lanterns = null;
-    this.lanternCount = theme.decor.lanterns.length;
+    const spots = theme.decor.lanterns.length > 0 && lanternSpots ? lanternSpots : theme.decor.lanterns;
+    this.lanternCount = spots.length;
     if (this.lanternCount > 0) {
       this.lanterns = makeChild(this.root, "Lanterns");
       const part = new MeshPart();
-      for (const spot of theme.decor.lanterns) addPumpkin(part, spot[0], 0, spot[1], LANTERN_R_CM);
+      for (const spot of spots) addPumpkin(part, spot[0], 0, spot[1], LANTERN_R_CM);
       part.attachTo(this.lanterns, this.material);
     }
   }

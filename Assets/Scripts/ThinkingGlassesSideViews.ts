@@ -25,7 +25,7 @@ import { ThinkingGlassesArchitectureOverlay } from "./ThinkingGlassesArchitectur
 import { sameColor } from "./ThinkingGlassesColorSampler";
 import { ThinkingGlassesShowAgent } from "./ThinkingGlassesShowAgent";
 import { ExitOutcome, SoundMode, ThinkingGlassesEffects } from "./ThinkingGlassesEffects";
-import { CITY_W, parentSpotLocal } from "./ThinkingGlassesCityLayout";
+import { CITY_W, LAYOUTS, LayoutId, isLayoutId, parentSpotLocal } from "./ThinkingGlassesCityLayout";
 import { RepoOpEvent } from "./ThinkingGlassesProtocol";
 import { ThinkingGlassesPedestal } from "./ThinkingGlassesPedestal";
 import { THEMES, ThemeId, isThemeId } from "./ThinkingGlassesTheme";
@@ -71,8 +71,11 @@ export interface Settings {
   sound: SoundMode;
   reducedEffects: boolean;
   theme: ThemeId;
+  /** Classic lots or the Streets plan. */
+  layout: LayoutId;
 }
 const KEY_SOUND = "tg.sound";
+const KEY_LAYOUT = "tg.layout";
 const KEY_REDUCED = "tg.reducedEffects";
 const KEY_THEME = "tg.theme";
 
@@ -105,7 +108,7 @@ export class ThinkingGlassesSideViews {
   private effects: ThinkingGlassesEffects;
   private settingsCard: ThinkingGlassesInfoCard;
   private settingsOpen: boolean = false;
-  private settings: Settings = { sound: "all", reducedEffects: false, theme: "classic" };
+  private settings: Settings = { sound: "all", reducedEffects: false, theme: "classic", layout: "classic" };
   private opLog: string[] = [];
 
   private remoteMedia: RemoteMediaModule = require("LensStudio:RemoteMediaModule");
@@ -169,7 +172,7 @@ export class ThinkingGlassesSideViews {
       isLive: () => this.deps.isLive(),
     });
     this.pedestal.onClose = () => this.setPedestalOpen(false);
-    this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: 21, rows: 3, buttons: 3, viewDistanceCm: 85 });
+    this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: 21, rows: 3, buttons: 4, viewDistanceCm: 85 });
     this.settingsCard.onClose = () => this.setSettingsOpen(false);
     this.settingsCard.onButton = (id) => this.cycleSetting(id);
     this.loadSettings();
@@ -501,12 +504,13 @@ export class ThinkingGlassesSideViews {
   // ---- Settings ------------------------------------------------------------------------
 
   getSettings(): Settings {
-    return { sound: this.settings.sound, reducedEffects: this.settings.reducedEffects, theme: this.settings.theme };
+    return { sound: this.settings.sound, reducedEffects: this.settings.reducedEffects, theme: this.settings.theme, layout: this.settings.layout };
   }
 
   /** Change settings (any subset); stored for the next session where the device allows it. */
-  applySettings(change: { sound?: SoundMode; reducedEffects?: boolean; theme?: ThemeId }): void {
+  applySettings(change: { sound?: SoundMode; reducedEffects?: boolean; theme?: ThemeId; layout?: LayoutId }): void {
     if (change.sound !== undefined) this.settings.sound = change.sound;
+    if (change.layout !== undefined) this.settings.layout = change.layout;
     if (change.reducedEffects !== undefined) this.settings.reducedEffects = change.reducedEffects;
     if (change.theme !== undefined) this.settings.theme = change.theme;
     this.effects.setSoundMode(this.settings.sound);
@@ -526,6 +530,9 @@ export class ThinkingGlassesSideViews {
     } else if (id === "theme") {
       const i = THEMES.map((t) => t.id).indexOf(s.theme);
       this.applySettings({ theme: THEMES[(i + 1) % THEMES.length].id });
+    } else if (id === "layout") {
+      const i = LAYOUTS.map((l) => l.id).indexOf(s.layout);
+      this.applySettings({ layout: LAYOUTS[(i + 1) % LAYOUTS.length].id });
     }
   }
 
@@ -545,14 +552,16 @@ export class ThinkingGlassesSideViews {
     const s = this.settings;
     const sound = SOUND_MODES.filter((m) => m.id === s.sound)[0];
     const theme = THEMES.filter((t) => t.id === s.theme)[0];
+    const layout = LAYOUTS.filter((l) => l.id === s.layout)[0];
     this.settingsCard.show({
       title: "Settings",
       rows: [
         { text: "Sound: " + (sound ? sound.label : s.sound), accent: s.sound !== "all" },
         { text: "Effects: " + (s.reducedEffects ? "Reduced (no particles or flashes)" : "Full") },
-        { text: "Theme: " + (theme ? theme.label : s.theme) },
+        // Theme and layout share the last row (the card keeps its three rows).
+        { text: "Theme: " + (theme ? theme.label : s.theme) + "  ·  Layout: " + (layout ? layout.label : s.layout) },
       ],
-      buttons: [{ id: "sound", label: "Sound" }, { id: "effects", label: "Effects" }, { id: "theme", label: "Theme" }],
+      buttons: [{ id: "sound", label: "Sound" }, { id: "effects", label: "Effects" }, { id: "theme", label: "Theme" }, { id: "layout", label: "Layout" }],
     });
   }
 
@@ -561,6 +570,8 @@ export class ThinkingGlassesSideViews {
       const store = global.persistentStorageSystem.store;
       const sound = store.getString(KEY_SOUND);
       const theme = store.getString(KEY_THEME);
+      const layout = store.getString(KEY_LAYOUT);
+      if (isLayoutId(layout)) this.settings.layout = layout;
       if (sound === "all" || sound === "requests" || sound === "mute") this.settings.sound = sound;
       if (store.has(KEY_REDUCED)) this.settings.reducedEffects = store.getBool(KEY_REDUCED);
       if (isThemeId(theme)) this.settings.theme = theme;
@@ -577,6 +588,7 @@ export class ThinkingGlassesSideViews {
       store.putString(KEY_SOUND, this.settings.sound);
       store.putBool(KEY_REDUCED, this.settings.reducedEffects);
       store.putString(KEY_THEME, this.settings.theme);
+      store.putString(KEY_LAYOUT, this.settings.layout);
     } catch (err) {
       print("[ThinkingGlasses] settings could not be stored: " + err);
     }

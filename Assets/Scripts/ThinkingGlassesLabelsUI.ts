@@ -120,6 +120,7 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
 
   private tagCustomRows: {text: string; accent: boolean}[] | null = null
   private districtItems: {id: string; name: string; world: vec3}[] = []
+  private districtHidden: boolean = false
   private districtLookAt: vec3 = vec3.zero()
   private districtPool: {root: SceneObject; text: Text; id: string}[] = []
   /** A district's name plate was pinched: it floats above the skyline, so it is never hidden behind a nearer block. */
@@ -188,6 +189,12 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
   public setDistrictLabels(items: {id: string; name: string; world: vec3}[], lookAtWorld: vec3): void {
     this.districtItems = items ? items.slice(0) : []
     if (lookAtWorld) this.districtLookAt = new vec3(lookAtWorld.x, lookAtWorld.y, lookAtWorld.z)
+    this.renderDistrictLabels()
+  }
+
+  /** Hide or show every district name plate (they keep their places). */
+  public setDistrictLabelsHidden(hidden: boolean): void {
+    this.districtHidden = hidden
     this.renderDistrictLabels()
   }
 
@@ -276,7 +283,7 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     for (let i = 0; i < this.districtPool.length; i++) {
       const slot = this.districtPool[i]
       if (isNull(slot.root)) continue
-      const item = i < this.districtItems.length ? this.districtItems[i] : null
+      const item = i < this.districtItems.length && !this.districtHidden ? this.districtItems[i] : null
       if (!item) {
         slot.id = ""
         if (slot.root.enabled) slot.root.enabled = false

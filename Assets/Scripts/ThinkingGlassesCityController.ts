@@ -21,10 +21,14 @@ import { ThinkingGlassesDistrictView } from "./ThinkingGlassesDistrictView";
 import { ThinkingGlassesFocusView } from "./ThinkingGlassesFocusView";
 import { ThinkingGlassesFigureView } from "./ThinkingGlassesFigureView";
 import {
-  LOT_COUNT, LOT_D, PAD_TOP, SlotAllocator, SQUARE_SLOT, buildingShape, lotCenter, parentSpotLocal, plotRect,
+  CARD_BOTTOM_Y_CM, LOT_COUNT, LOT_D, LayoutId, PAD_TOP, SlotAllocator, SQUARE_SLOT, buildingShape, cardBottomLocal, lotCenter,
+  parentSpotLocal, plotRect,
 } from "./ThinkingGlassesCityLayout";
 import { MeshPart, makeChild } from "./Meshes/MeshKit";
 import { buildGround } from "./Meshes/CityBuilder";
+import { buildStreetsGround } from "./Meshes/StreetsBuilder";
+import { ThinkingGlassesStreetsDistrictView } from "./ThinkingGlassesStreetsDistrictView";
+import { STREET_BLOCKS, StreetsPlan, streetShape, streetsLanternSpots, streetsSquareSpot } from "./ThinkingGlassesStreetsLayout";
 import { RuntimeNames, SceneNames } from "./ThinkingGlassesSceneContracts";
 import { FigureVariant, ThemeDef, ThemeId, activeTheme, setActiveTheme } from "./ThinkingGlassesTheme";
 import { ThinkingGlassesThemeDecor } from "./ThinkingGlassesThemeDecor";
@@ -40,6 +44,20 @@ const UNKNOWN_BUBBLE_HEIGHT_CM = 5.5;
 const CHIP_GAP_CM = 1.7;
 const CHIP_ABOVE_PLATE_CM = 1.7;
 const LOG = "[ThinkingGlassesCityController] ";
+/** Street spots in front of a Streets district's front block, relative to its centre (x) and front edge (z). */
+const STREETS_STREET_OFFSETS: number[][] = [[0, 0.5], [-1.4, 0.5], [1.4, 0.5], [-0.7, 0.5], [0.7, 0.5], [2.0, 0.5]];
+
+/** What the controller needs from a district view (classic lot or Streets blocks). */
+interface DistrictViewLike {
+  readonly lot: number;
+  onPinched: (() => void) | null;
+  setDistrict(d: DistrictState, pulse: boolean): void;
+  getTallest(): number;
+  setOpen(open: boolean): void;
+  isOpen(): boolean;
+  update(dt: number): void;
+  destroy(): void;
+}
 
 export class ThinkingGlassesCityController {
   /** A district block was pinched at overview scale. */
@@ -55,7 +73,10 @@ export class ThinkingGlassesCityController {
   private districtsRoot: SceneObject;
   private groundObject: SceneObject | null = null;
   private groundKey: string = "";
-  private views: { [districtId: string]: ThinkingGlassesDistrictView } = {};
+  private views: { [districtId: string]: DistrictViewLike } = {};
+  private layout: LayoutId = "classic";
+  /** The Streets plan, kept in step with state; null in the classic layout. */
+  private plan: StreetsPlan | null = null;
   private focus: ThinkingGlassesFocusView;
   private selectedPath: string = "";
   private figures: { [agentId: string]: ThinkingGlassesFigureView } = {};
@@ -96,6 +117,8 @@ export class ThinkingGlassesCityController {
     for (let i = 0; i < list.length; i++) {
       const kind = list[i].kind;
       if (kind === "reset" || kind === "sessionRefreshed") {
+        // A new session lays its streets out afresh; a refresh keeps every address.
+        if (kind === "reset" && this.plan) this.renewPlan();
         this.syncAll();
         return;
       }
@@ -108,6 +131,7 @@ export class ThinkingGlassesCityController {
           this.syncDistricts();
           break;
         case "districtFiles":
+          if (this.plan) this.syncPlan();
           this.syncDistrict(e.districtId, true);
           this.restandAgents(e.districtId);
           break;
@@ -131,6 +155,8 @@ export class ThinkingGlassesCityController {
   }
 
   syncAll(): void {
+    // Main's resetCity() empties state and calls this: the plan starts over too.
+    if (this.plan && this.state.getDistricts().length === 0) this.renewPlan();
     this.removeStaleFigures();
     this.syncDistricts();
     const agents = this.state.getAgents();
@@ -150,7 +176,7 @@ export class ThinkingGlassesCityController {
     const changed = activeTheme().id !== id;
     const theme = setActiveTheme(id);
     this.reducedEffects = reducedEffects;
-    this.decor.setTheme(theme, reducedEffects);
+    this.decor.setTheme(theme, reducedEffects, this.lanternSpots());
     if (!changed) return;
 
     this.groundKey = "";
@@ -173,7 +199,59 @@ export class ThinkingGlassesCityController {
   setReducedEffects(reduced: boolean): void {
     if (reduced === this.reducedEffects) return;
     this.reducedEffects = reduced;
-    this.decor.setTheme(activeTheme(), reduced);
+    this.decor.setTheme(activeTheme(), reduced, this.lanternSpots());
+  }
+
+  // ---------------------------------------------------------------- layout
+
+  /**
+   * Switch between the classic lots and the Streets plan. Every district view,
+   * the ground and the open neighbourhood are rebuilt; agents keep their state and
+   * walk to their building's new place. A Streets plan made now lays out the
+   * current districts from scratch (shortest files to the front).
+   */
+  setLayout(id: LayoutId): void {
+    if (id === this.layout) return;
+    this.layout = id;
+    this.plan = id === "streets" ? new StreetsPlan() : null;
+    this.focus.setStreets(this.plan);
+    for (const key in this.views) this.views[key].destroy();
+    this.views = {};
+    this.allocator.reset();
+    this.groundKey = "";
+    this.decor.setTheme(activeTheme(), this.reducedEffects, this.lanternSpots());
+    this.syncAll();
+  }
+
+  getLayout(): LayoutId {
+    return this.layout;
+  }
+
+  /** The Streets plan (null in the classic layout). Test surface. */
+  getStreetsPlan(): StreetsPlan | null {
+    return this.plan;
+  }
+
+  /** A fresh Streets plan (new session); the open neighbourhood follows it. */
+  private renewPlan(): void {
+    this.plan = new StreetsPlan();
+    this.focus.setStreets(this.plan);
+  }
+
+  private lanternSpots(): number[][] | null {
+    return this.plan ? streetsLanternSpots() : null;
+  }
+
+  /** Bring the Streets plan in line with state; rebuild districts whose blocks or buildings changed. */
+  private syncPlan(): void {
+    if (!this.plan) return;
+    const r = this.plan.sync(this.state.getDistricts());
+    for (let i = 0; i < r.changed.length; i++) {
+      const view = this.views[r.changed[i]];
+      const d = this.state.getDistrict(r.changed[i]);
+      if (view && d) view.setDistrict(d, false);
+    }
+    if (r.groundChanged) this.syncGround();
   }
 
   getThemeId(): ThemeId {
@@ -283,6 +361,12 @@ export class ThinkingGlassesCityController {
     const d = this.state.getDistrict(districtId);
     const f = d ? this.findFile(d, path) : null;
     if (!d || !f) return null;
+    if (this.plan) {
+      const cell = this.plan.getCell(d.id, f.path);
+      if (!cell) return null;
+      const s = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD);
+      return new vec3(cell.x, PAD_TOP + s.roofY + 0.06, cell.z);
+    }
     const rect = plotRect(d.side, f.plot);
     const shape = buildingShape(f.path, f.tier, rect);
     const c = lotCenter(d.lot);
@@ -294,11 +378,28 @@ export class ThinkingGlassesCityController {
     const d = this.state.getDistrict(districtId);
     const view = this.views[districtId];
     if (!d || !view) return null;
+    if (this.plan) {
+      const b = this.plan.getBounds(d.id);
+      if (!b) return null;
+      const front = STREET_BLOCKS[this.plan.getFrontBlock(d.id)];
+      const zFront = front.z + front.d / 2;
+      const liftS = zFront < -3 ? 2.6 : zFront < 3 ? 1.3 : 0;
+      return new vec3(front.x, PAD_TOP + view.getTallest() + 1.5 + liftS, zFront - 1.2);
+    }
     const c = lotCenter(d.lot);
     // Plates of the rows further back float higher: a hand ray is flatter than the
     // line of sight, and must clear the blocks in front to reach them.
     const lift = c.z < -LOT_D / 2 ? 2.6 : c.z < LOT_D / 2 ? 1.3 : 0;
     return new vec3(c.x, PAD_TOP + view.getTallest() + 1.5 + lift, c.z + LOT_D / 2 - 1.2);
+  }
+
+  /** City-local point where a card for an agent at this district (or the square) has its bottom edge. */
+  getCardBottomLocal(districtId: string): vec3 {
+    const lot = this.state.getDistrictLot(districtId);
+    if (!this.plan) return cardBottomLocal(lot >= 0 ? lot : SQUARE_SLOT);
+    const b = lot >= 0 ? this.plan.getBounds(districtId) : null;
+    if (!b) return cardBottomLocal(SQUARE_SLOT);
+    return new vec3((b.x0 + b.x1) / 2, CARD_BOTTOM_Y_CM, (b.z0 + b.z1) / 2);
   }
 
   localToWorld(cityLocal: vec3): vec3 {
@@ -331,6 +432,7 @@ export class ThinkingGlassesCityController {
         delete this.views[id];
       }
     }
+    if (this.plan) this.plan.sync(districts);
     for (let i = 0; i < districts.length; i++) this.syncDistrict(districts[i].id, false);
     this.syncGround();
   }
@@ -343,7 +445,9 @@ export class ThinkingGlassesCityController {
       existing.setDistrict(d, pulse);
       return;
     }
-    const view = new ThinkingGlassesDistrictView(this.districtsRoot, d, this.refs.material);
+    const view: DistrictViewLike = this.plan
+      ? new ThinkingGlassesStreetsDistrictView(this.districtsRoot, d, this.refs.material, this.plan)
+      : new ThinkingGlassesDistrictView(this.districtsRoot, d, this.refs.material);
     const id = d.id;
     view.onPinched = () => {
       if (this.onDistrictPinched) this.onDistrictPinched(id);
@@ -353,6 +457,17 @@ export class ThinkingGlassesCityController {
 
   /** Paving, streets, square, and a park on every lot without a district. */
   private syncGround(): void {
+    if (this.plan) {
+      const key = "streets|" + this.plan.getGroundKey();
+      if (key === this.groundKey && this.groundObject && !isNull(this.groundObject)) return;
+      this.groundKey = key;
+      if (this.groundObject && !isNull(this.groundObject)) this.groundObject.destroy();
+      this.groundObject = makeChild(this.refs.cityRoot, RuntimeNames.ground);
+      const streets = new MeshPart();
+      buildStreetsGround(streets, this.plan.getOpenBlocks());
+      streets.attachTo(this.groundObject, this.refs.material);
+      return;
+    }
     const occupied: boolean[] = [];
     for (let lot = 0; lot < LOT_COUNT; lot++) occupied.push(false);
     const districts = this.state.getDistricts();
@@ -410,7 +525,23 @@ export class ThinkingGlassesCityController {
       return roof;
     }
     const lot = this.state.getDistrictLot(agent.building);
+    if (this.plan) return this.streetsSpot(agent.agentId, lot >= 0 ? agent.building : "");
     return this.allocator.assign(agent.agentId, lot >= 0 ? lot : SQUARE_SLOT);
+  }
+
+  /** Streets: a spot on the street in front of the district's front block, or on the square. */
+  private streetsSpot(agentId: string, districtId: string): vec3 {
+    const plan = this.plan as StreetsPlan;
+    const block = districtId ? plan.getFrontBlock(districtId) : -1;
+    return this.allocator.assignWith(agentId, block >= 0 ? block : SQUARE_SLOT, (index) => {
+      if (block < 0) {
+        const s = streetsSquareSpot(index);
+        return new vec3(s.x, 0, s.z);
+      }
+      const b = STREET_BLOCKS[block];
+      const o = STREETS_STREET_OFFSETS[index % 6];
+      return new vec3(b.x + o[0], 0, b.z + b.d / 2 + o[1] + Math.floor(index / 6) * 0.3);
+    });
   }
 
   /** A district's buildings changed: anyone standing on one of its roofs follows the roof. */

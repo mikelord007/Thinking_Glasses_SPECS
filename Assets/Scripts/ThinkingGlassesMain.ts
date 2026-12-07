@@ -32,7 +32,7 @@ import { ThinkingGlassesBubbleController } from "./ThinkingGlassesBubbleControll
 import { ThinkingGlassesAttentionController } from "./ThinkingGlassesAttentionController";
 import { ThinkingGlassesReplayFeed } from "./ThinkingGlassesReplayFeed";
 import { ThinkingGlassesLiveFeed } from "./ThinkingGlassesLiveFeed";
-import { FOCUS_TAG_LOCAL, SQUARE_SLOT, cardBottomLocal } from "./ThinkingGlassesCityLayout";
+import { FOCUS_TAG_LOCAL, LayoutId } from "./ThinkingGlassesCityLayout";
 import { ModeLabels } from "./ThinkingGlassesSceneContracts";
 
 const requestChime = requireAsset("../GeneratedSFX/RequestChime.wav") as AudioTrackAsset;
@@ -384,6 +384,16 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     const changed = settings.theme !== this.appliedThemeId;
     this.appliedThemeId = settings.theme;
     this.city.setTheme(settings.theme, settings.reducedEffects);
+    // Layout: districts, ground and figures move to the chosen plan; everything that
+    // stands relative to them (plates, links, commit pins) follows.
+    if (settings.layout !== this.city.getLayout()) {
+      this.city.setLayout(settings.layout);
+      this.lastTagKey = "";
+      this.refreshLabels();
+      this.views.cityChanged();
+      this.syncBubbleAnchors();
+      this.refreshDetail();
+    }
     // Its sound plays once when it is chosen (not for the stored theme at start).
     const sound = themeDef(settings.theme).sound;
     if (changed && !first && sound) this.views.getEffects().playSound(sound);
@@ -563,8 +573,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.agentCard.show(content);
     if (opening) {
       // Posed once on open, like the question card.
-      const lot = this.state.getDistrictLot(agent.building);
-      this.agentCard.setPose(this.city.localToWorld(cardBottomLocal(lot >= 0 ? lot : SQUARE_SLOT)), this.cameraPosition());
+      this.agentCard.setPose(this.city.localToWorld(this.city.getCardBottomLocal(agent.building)), this.cameraPosition());
     }
   }
 
@@ -595,7 +604,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
   private openCardFor(req: RequestState): void {
     const owner = req.ownerAgentId ? this.state.getAgent(req.ownerAgentId) : null;
-    const lot = owner ? this.state.getDistrictLot(owner.building) : SQUARE_SLOT;
     this.questionCard.showQuestion({
       requestId: req.requestId,
       title: (owner ? owner.label : "Agent") + " asks",
@@ -605,7 +613,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       freeText: req.freeText && req.replyChannel === "lens",
     });
     // Posed once on open, then it stays put: looking away never moves or closes it.
-    const bottom = this.city.localToWorld(cardBottomLocal(lot));
+    const bottom = this.city.localToWorld(this.city.getCardBottomLocal(owner ? owner.building : ""));
     this.questionCard.setPose(bottom, this.cameraPosition());
     this.lastCardStatusKey = "";
   }
@@ -780,6 +788,22 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   }
   getAgentCardRows(): string[] {
     return this.started && this.agentCard.isOpen() ? this.agentCard.getRowTexts() : [];
+  }
+  /** "classic" or "streets" ("" before start). */
+  getLayoutId(): string {
+    return this.started ? this.city.getLayout() : "";
+  }
+  /** The city view (layout plan, roofs, labels) for layout checks. */
+  getCity(): ThinkingGlassesCityController {
+    return this.city;
+  }
+  /** Hide the district name plates (for looking at the city without reading). */
+  setLabelsHidden(hidden: boolean): void {
+    if (this.started) this.labels.setDistrictLabelsHidden(hidden);
+  }
+  /** Switch the layout as the Settings card would (stored for the next session). */
+  setLayout(id: LayoutId): void {
+    if (this.started) this.views.applySettings({ layout: id });
   }
   /** Feed one protocol event (JSON text) through the same path as Replay and Live. */
   injectEvent(json: string): void {

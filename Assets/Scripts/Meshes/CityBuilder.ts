@@ -81,15 +81,7 @@ export function buildGround(part: MeshPart, occupied: boolean[]): void {
   // Town square: a plaza with an inlay and a centrepiece.
   part.box(SQUARE.x, 0.06, SQUARE.z, SQUARE.w / 2, 0.06, SQUARE.d / 2, g.plaza);
   part.box(SQUARE.x, 0.13, SQUARE.z, SQUARE.w / 2 - 1.1, 0.01, SQUARE.d / 2 - 1.1, g.plazaInlay);
-  const mx = SQUARE.x, mz = SQUARE.z - SQUARE.d / 2 + 1.5;
-  const centrepiece = theme.decor.centrepiece;
-  if (centrepiece === "tree") addFestiveTree(part, mx, 0.12, mz);
-  else if (centrepiece === "pumpkin") addPumpkin(part, mx, 0.12, mz, 0.85);
-  else {
-    part.box(mx, 0.3, mz, 0.7, 0.18, 0.7, g.kerb);
-    part.box(mx, 0.95, mz, 0.16, 0.5, 0.16, Palette.white);
-    part.lathe(sphereProfile(0.34, 5), 8, Palette.amberGlow, mx, 1.75, mz);
-  }
+  addCentrepiece(part, SQUARE.x, SQUARE.z - SQUARE.d / 2 + 1.5);
 
   // Parks keep an empty lot from reading as a hole.
   for (let lot = 0; lot < LOT_COUNT; lot++) {
@@ -101,7 +93,22 @@ export function buildGround(part: MeshPart, occupied: boolean[]): void {
   }
 }
 
-function addTree(part: MeshPart, x: number, z: number, r: number): void {
+/** The theme's centrepiece of the town square, standing on the plaza at (x, z). */
+export function addCentrepiece(part: MeshPart, mx: number, mz: number): void {
+  const theme = activeTheme();
+  const g = theme.ground;
+  const centrepiece = theme.decor.centrepiece;
+  if (centrepiece === "tree") addFestiveTree(part, mx, 0.12, mz);
+  else if (centrepiece === "pumpkin") addPumpkin(part, mx, 0.12, mz, 0.85);
+  else {
+    part.box(mx, 0.3, mz, 0.7, 0.18, 0.7, g.kerb);
+    part.box(mx, 0.95, mz, 0.16, 0.5, 0.16, Palette.white);
+    part.lathe(sphereProfile(0.34, 5), 8, Palette.amberGlow, mx, 1.75, mz);
+  }
+}
+
+/** A tree in the theme's style standing on a pad (base y = PAD_TOP). Exported for the Streets ground. */
+export function addTree(part: MeshPart, x: number, z: number, r: number): void {
   const theme = activeTheme();
   const g = theme.ground;
   const style = theme.decor.trees;
@@ -197,20 +204,30 @@ export function addPad(part: MeshPart, lot: number): void {
  * One file building at (x, z) on the pad. `glow` paints it amber (the file
  * being worked on). Returns nothing; the shape already says how tall it is.
  */
-export function addBuilding(part: MeshPart, x: number, z: number, shape: BuildingShape, roof: RGBA, glow: boolean): void {
+export interface BuildingLook {
+  /** Blend the walls toward this colour (a district's hue in the Streets layout). */
+  tint?: RGBA;
+  tintAmount?: number;
+  /** Overview detail: fewer, wider-spaced window bands. */
+  simple?: boolean;
+}
+
+export function addBuilding(part: MeshPart, x: number, z: number, shape: BuildingShape, roof: RGBA, glow: boolean, opts?: BuildingLook): void {
   const look = activeTheme().buildings;
-  const body = glow ? Palette.amberGlow : mixColor(look.bodyA, look.bodyB, shape.variant);
+  let body = glow ? Palette.amberGlow : mixColor(look.bodyA, look.bodyB, shape.variant);
+  if (!glow && opts && opts.tint && opts.tintAmount) body = mixColor(body, opts.tint, opts.tintAmount);
   const band = glow ? Palette.white : shape.variant > 0.82 ? look.windowLit : look.window;
   const cap = glow ? Palette.amber : roof;
   const snow = look.roofStyle === "snow";
   const base = PAD_TOP;
+  const floorCm = opts && opts.simple ? 1.25 : 0.62;
 
   for (let i = 0; i < shape.levels.length; i++) {
     const l = shape.levels[i];
     const h = l.y1 - l.y0;
     part.box(x, base + (l.y0 + l.y1) / 2, z, l.hw, h / 2, l.hd, body);
     // Window bands: thin rings a hair proud of the walls.
-    const floors = Math.floor(h / 0.62);
+    const floors = Math.floor(h / floorCm);
     for (let f = 0; f < floors; f++) {
       const y = base + l.y0 + (f + 0.62) * (h / Math.max(1, floors));
       part.box(x, y, z, l.hw + 0.012, 0.085, l.hd + 0.012, band);
