@@ -229,6 +229,9 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       if (this.sentTimer <= 0) {
         this.sentTimer = 0;
         this.applyEffects(this.state.closeCard());
+        // The session may have resumed during the hold: the request is already
+        // cleared, closeCard() changes nothing, and the card still has to go.
+        this.refreshDetail();
       }
     }
   }
