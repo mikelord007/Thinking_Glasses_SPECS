@@ -7,6 +7,7 @@ const { Inventory, relativeToRepo } = require("./inventory");
 const { agentFile, agentFileDone } = require("./files");
 const { gitOpOf } = require("./ops");
 const { TranscriptModels, subagentTranscriptPath } = require("./transcript");
+const { storeImages, describeContext, pictureWords, sourcePhrase, deliveredWhat } = require("./capture");
 
 const PARENT = "parent";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -31,7 +32,7 @@ class ClaudeAdapter {
     this.recheckTimer = null;
     this.workers = new Map(); // agentId -> {fromCall, own, sessionFilled, transcript}
     this.busy = false; // between a prompt and the Stop that ends its turn
-    this.queued = []; // instructions waiting for the turn to end: [{id, text}]
+    this.queued = []; // instructions waiting for the turn to end: [{id, text, room}]
     this.heldStop = null; // resolver of a Stop hook kept open for an instruction
     this.sessionId = null;
     this.root = null;
@@ -302,19 +303,33 @@ class ClaudeAdapter {
   // held open (`holdStopMs`), at the next Stop if the session is working, and
   // otherwise it is handed back to be typed in the terminal.
 
-  /** -> "sent" | "queued" | "handoff" */
-  instruct(id, text) {
-    if (!this.sessionId) return this._status(id, "handoff", text, "No Claude session is attached. Type it in the terminal.");
+  /**
+   * -> "sent" | "queued" | "handoff" | "failed"
+   * `capture`: {images: [{kind, data, width, height}], context} from lib/capture's checkCapture, or null.
+   */
+  instruct(id, text, capture = null) {
+    const extra = capture && (capture.images.length || capture.context) ? capture : null;
+    const notPassed = extra ? " The pictures and measurements were not passed on." : "";
+    if (!this.sessionId) return this._status(id, "handoff", text, "No Claude session is attached. Type it in the terminal." + notPassed);
+    if (!this.heldStop && !this.busy) {
+      return this._status(id, "handoff", text, "Claude is idle and cannot be started from here. Type it in the terminal." + notPassed);
+    }
+    let room = null;
+    if (extra) {
+      try {
+        room = { images: storeImages(this.root, id, extra.images), context: extra.context };
+      } catch (e) {
+        return this._status(id, "failed", text, "The pictures could not be saved in the project: " + String(e && e.message ? e.message : e));
+      }
+    }
+    const what = room ? deliveredWhat(room.images, room.context) : "";
     if (this.heldStop) {
-      this._status(id, "sent", text, "Claude is starting on it.");
-      this._releaseStop(continueWith(text));
+      this._status(id, "sent", text, what ? `Claude is starting on it, ${what}.` : "Claude is starting on it.");
+      this._releaseStop(continueWith(text, room));
       return "sent";
     }
-    if (this.busy) {
-      this.queued.push({ id, text });
-      return this._status(id, "queued", text, "Claude gets it when its current turn ends.");
-    }
-    return this._status(id, "handoff", text, "Claude is idle and cannot be started from here. Type it in the terminal.");
+    this.queued.push({ id, text, room });
+    return this._status(id, "queued", text, what ? `Claude gets it, ${what}, when its current turn ends.` : "Claude gets it when its current turn ends.");
   }
 
   _status(id, state, text, detail) {
@@ -335,8 +350,9 @@ class ClaudeAdapter {
   async _stop(p) {
     const next = this.queued.shift();
     if (next) {
-      this._status(next.id, "sent", next.text, "Claude is starting on it.");
-      return continueWith(next.text);
+      const what = next.room ? deliveredWhat(next.room.images, next.room.context) : "";
+      this._status(next.id, "sent", next.text, what ? `Claude is starting on it, ${what}.` : "Claude is starting on it.");
+      return continueWith(next.text, next.room);
     }
     this.busy = false;
     this.city.activity(PARENT, { building: "square", action: "idle" });
@@ -371,12 +387,28 @@ class ClaudeAdapter {
   }
 }
 
-function continueWith(text) {
+/**
+ * The Stop hook answer that makes the session carry on with an instruction.
+ * `room`: {images: [{kind, path, width, height}], context} when the wearer marked
+ * something in the room, else null (and the wording is exactly the plain one).
+ */
+function continueWith(text, room = null) {
   // Claude reads this as hook feedback, so it says plainly who is asking and through what.
-  return {
-    decision: "block",
-    reason: `The user has just confirmed a new instruction for you in Thinking Glasses, the companion app this session reports to through its hooks. Their instruction: "${text}" Please carry it out now as their next request.`,
-  };
+  const opening = `The user has just confirmed a new instruction for you in Thinking Glasses, the companion app this session reports to through its hooks. Their instruction: "${text}"`;
+  const closing = "Please carry it out now as their next request.";
+  if (!room) return { decision: "block", reason: `${opening} ${closing}` };
+  const parts = [opening];
+  if (room.images.length) {
+    parts.push(
+      `They asked this about something they are looking at, and sent ${room.images.length === 1 ? "a picture" : "pictures"} from ${sourcePhrase(room.context)}. ` +
+        `Before you answer or change anything, open ${room.images.length === 1 ? "this image" : "each of these images"} with the Read tool and look at it: ${pictureWords(room.images).join("; ")}.`
+    );
+  } else {
+    parts.push("They asked this about something they are looking at; no picture came with it, only what the Lens measured.");
+  }
+  parts.push(...describeContext(room.context));
+  parts.push(closing);
+  return { decision: "block", reason: parts.join(" ") };
 }
 
 /**
@@ -400,4 +432,4 @@ function clip(s, n = 80) {
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
 }
 
-module.exports = { ClaudeAdapter, workerModel };
+module.exports = { ClaudeAdapter, workerModel, continueWith };

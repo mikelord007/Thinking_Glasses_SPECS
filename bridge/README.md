@@ -74,6 +74,32 @@ This is the provider where a Lens instruction needs no terminal step.
 
 Run one provider at a time.
 
+## Context from the room
+
+An instruction from the Lens can carry what the wearer is looking at: a picture of
+the whole camera frame, a crop of the part they marked, and measurements (region,
+average colour, distance, real-world width and height, surface). Field shapes and
+limits are in [PROTOCOL.md](PROTOCOL.md#context-from-the-room-optional-fields-of-instruction).
+
+- The bridge checks every picture (base64 of a JPEG, at most 4 per instruction, 4 MB
+  each, 8 MB together). One bad picture fails the instruction with the reason, and
+  nothing is delivered.
+- Pictures are saved in the project the session works in, under
+  `.thinking-glasses/captures/` (the newest 20 instructions' worth). That folder writes
+  its own `.gitignore` (`*`), so it never appears in `git status`; the project's own
+  `.gitignore` is not touched.
+- **Claude** gets the words, the absolute picture paths with a request to open them with
+  the Read tool before answering, the marked region and the measurements in plain words.
+  **Codex** gets the same text and the pictures as image inputs (`localImage` in
+  `turn/start`), so the model sees them directly.
+- Every measurement is labelled by where it came from: "measured on the glasses" in the
+  real room, or "from the Lens Studio simulator, not the user's real room" when the Lens
+  ran in Preview. The Lens's own caveats (for example "size estimated from depth") are
+  passed on as written. The bridge does not measure anything itself.
+- The Lens sees what went along: "Claude is starting on it, with 2 pictures and the
+  measurements." A handoff (no agent, or an idle Claude) says the pictures were not
+  passed on.
+
 ## The project's own web page
 
 Put this in the project the agent works on, as `.thinking-glasses.json`:
@@ -227,6 +253,7 @@ a pumpkin, lanterns). Switching theme keeps every agent, question and card in pl
 | Replay | A labelled script in the Lens: a three-district waitlist task, three workers, one question; a clone and a pull early; after the answer two workers leave, the Tests worker is cancelled, then a commit (nothing happens) and a push to "origin". It has no page, model, git graph or links, and sends nothing. |
 | Colour picture | In Lens Studio's Preview: a labelled sample room. On the glasses: one frozen camera frame; only the sampled colour leaves it (not yet tried on glasses). |
 | Naming the object | The text field's dictation on the glasses; in Preview, typed. |
+| Room context with an instruction | The pictures and numbers the Lens sends, passed to the agent unchanged and labelled by `source` (glasses or simulator); the agent opens the real JPEG files. Verified end to end with a generated test picture (not a camera frame): a headless Claude Code session opened the saved files with Read, and Codex 0.174.0 received them as image inputs; both named the colours. Not yet tried with pictures from the glasses. |
 
 ### Checks
 

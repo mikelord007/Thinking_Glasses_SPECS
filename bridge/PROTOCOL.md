@@ -107,8 +107,37 @@ The Lens rebuilds state from them and plays no sound or animation for them.
 |------|--------|---------|
 | `hello` | `client` | Sent on connect; the bridge replays current session state. |
 | `answer` | `requestId`, `answer` | The option the user pinched. Delivered to the session exactly once. |
-| `instruction` | `id`, `agentId`, `text` | A fresh instruction the user confirmed in the Lens, for the parent agent. Answered by `instruction_status` with the same `id`. |
+| `instruction` | `id`, `agentId`, `text` | A fresh instruction the user confirmed in the Lens, for the parent agent. Answered by `instruction_status` with the same `id`. Optional `attachments`, `context`: see below. |
 | `preview_refresh` | | Take a new screenshot of the project's page now. |
+
+### Context from the room (optional fields of `instruction`)
+
+```
+attachments?: [{ kind: "frame" | "crop", mime: "image/jpeg", data: "<base64, no data: prefix>", width, height }]
+context?: {
+  region?: { x, y, w, h },              // normalised 0..1 in the frame, origin top-left: what the wearer marked
+  color?: "#RRGGBB",                    // average colour of the region, sampled on the glasses
+  distanceCm?: number,                  // glasses to the marked surface
+  widthCm?: number, heightCm?: number,  // real-world size of the marked region
+  surface?: "horizontal" | "vertical" | "sloped",
+  source: "glasses" | "preview",        // "preview" = Lens Studio simulator (a simulated room)
+  notes?: string[]                      // short caveats from the Lens, passed on as written
+}
+```
+
+- `frame` is the whole camera frame, `crop` the marked region; either, both or neither. At most 4 pictures,
+  each at most 4 MB decoded and 8 MB together; each must be base64 of a JPEG (starts `FF D8 FF`), with integer
+  `width`/`height` of 1..16384. Any bad picture makes the instruction `failed` (the `detail` says why) and
+  nothing is delivered. A malformed `context` value is dropped; the rest is kept.
+- The bridge stores the pictures in the project the session is bound to, as
+  `.thinking-glasses/captures/<id>-frame.jpg` / `<id>-crop.jpg` (`id` reduced to letters, digits, `-`, `_`), with
+  `.thinking-glasses/.gitignore` = `*` so they never appear in the project's git status. The pictures of the
+  newest 20 instructions are kept.
+- Claude gets the wearer's words, the absolute paths with a request to open them with the Read tool, the
+  marked region and the measurements, each labelled "measured on the glasses" or "from the Lens Studio
+  simulator" by `source`, and `notes`. Codex gets the same text plus the pictures as `localImage` inputs.
+- `instruction_status.detail` says what went along, e.g. "Claude is starting on it, with 2 pictures and the
+  measurements." On `handoff` it says the pictures and measurements were not passed on (nothing is stored).
 
 Rules the city relies on:
 

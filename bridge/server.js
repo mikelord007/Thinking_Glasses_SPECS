@@ -30,6 +30,7 @@ const { runSimulation } = require("./lib/simulate");
 const { Inventory } = require("./lib/inventory");
 const { watchRepo } = require("./lib/files");
 const { RepoViews } = require("./lib/views");
+const { checkCapture } = require("./lib/capture");
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -88,14 +89,21 @@ views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), modelDir: 
 city.onReset = ({ root }) => views.attach(root, { previewUrl: opt("--preview-url", null) });
 city.onEdited = () => views.edited();
 
-/** A fresh instruction confirmed in the Lens goes to whichever provider owns the session. */
+/**
+ * A fresh instruction confirmed in the Lens goes to whichever provider owns the session.
+ * It may carry pictures and measurements from the room (see lib/capture.js); a bad
+ * picture fails the whole instruction and nothing is delivered.
+ */
 function instruct(msg) {
   const id = String(msg.id || `i-${Date.now()}`);
   const text = String(msg.text || "").replace(/\s+/g, " ").trim().slice(0, 600);
   if (!text) return instructionStatus(id, "failed", "", "The instruction was empty.");
-  if (city.provider === "codex" && codex) return void codex.instruct(id, text);
-  if (city.provider === "claude") return void claude.instruct(id, text);
-  instructionStatus(id, "handoff", text, "No coding agent is attached. Type it in your agent's terminal.");
+  const capture = checkCapture(msg);
+  if (!capture.ok) return instructionStatus(id, "failed", text, capture.reason);
+  const extra = capture.images.length || capture.context ? capture : null;
+  if (city.provider === "codex" && codex) return void codex.instruct(id, text, extra);
+  if (city.provider === "claude") return void claude.instruct(id, text, extra);
+  instructionStatus(id, "handoff", text, "No coding agent is attached. Type it in your agent's terminal." + (extra ? " The pictures and measurements were not passed on." : ""));
 }
 
 let lastPollAt = 0;
@@ -106,7 +114,7 @@ function lensConnected() {
 
 /** Every message a Lens sends, over either transport, lands here. */
 function onLensMessage(msg, reply) {
-  log("<- lens", msg);
+  log("<- lens", forLog(msg));
   switch (msg.type) {
     case "hello":
       // A snapshot rebuilds state; `replayed` tells the Lens not to chime or animate for it.
@@ -125,6 +133,12 @@ function onLensMessage(msg, reply) {
     default:
       log("ignored lens message type", String(msg.type));
   }
+}
+
+/** A Lens message for the log: pictures appear as their size, not their bytes. */
+function forLog(msg) {
+  if (!msg || !Array.isArray(msg.attachments)) return msg;
+  return { ...msg, attachments: msg.attachments.map((a) => ({ ...(a || {}), data: a && typeof a.data === "string" ? `<${a.data.length} base64 chars>` : a && a.data })) };
 }
 
 function readBody(req) {

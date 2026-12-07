@@ -13,6 +13,7 @@ const WebSocket = require("ws");
 const { Inventory, relativeToRepo } = require("./inventory");
 const { agentFile, agentFileDone } = require("./files");
 const { gitOpOf } = require("./ops");
+const { storeImages, describeContext, pictureWords, sourcePhrase, deliveredWhat } = require("./capture");
 
 const PARENT = "parent";
 const MAX_LENS_OPTIONS = 4; // the card shows up to four
@@ -21,7 +22,7 @@ class CodexAdapter {
   constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false, onInstruction = null }) {
     this.onInstruction = onInstruction || (() => {}); // (id, state, text, detail)
     this.turnActive = false; // the parent thread is in a turn
-    this.queued = []; // instructions waiting for that turn to end: [{id, text}]
+    this.queued = []; // instructions waiting for that turn to end: [{id, text, room}]
     this.city = city;
     this.log = log;
     this.lensConnected = lensConnected;
@@ -175,14 +176,29 @@ class CodexAdapter {
   // The app-server starts a turn on a thread on request, so an instruction is a
   // new turn: at once when the parent is idle, after its current turn otherwise.
 
-  /** -> "sent" | "queued" | "handoff" */
-  instruct(id, text) {
-    if (!this.rootId) return this._status(id, "handoff", text, "No Codex session is attached. Type it in the terminal.");
-    if (this.turnActive) {
-      this.queued.push({ id, text });
-      return this._status(id, "queued", text, "Codex gets it when its current turn ends.");
+  /**
+   * -> "sent" | "queued" | "handoff" | "failed"
+   * `capture`: {images: [{kind, data, width, height}], context} from lib/capture's checkCapture, or null.
+   */
+  instruct(id, text, capture = null) {
+    const extra = capture && (capture.images.length || capture.context) ? capture : null;
+    if (!this.rootId) {
+      return this._status(id, "handoff", text, "No Codex session is attached. Type it in the terminal." + (extra ? " The pictures and measurements were not passed on." : ""));
     }
-    this._startTurn(id, text);
+    let room = null;
+    if (extra) {
+      try {
+        room = { images: storeImages(this.root, id, extra.images), context: extra.context };
+      } catch (e) {
+        return this._status(id, "failed", text, "The pictures could not be saved in the project: " + String(e && e.message ? e.message : e));
+      }
+    }
+    if (this.turnActive) {
+      this.queued.push({ id, text, room });
+      const what = room ? deliveredWhat(room.images, room.context) : "";
+      return this._status(id, "queued", text, what ? `Codex gets it, ${what}, when its current turn ends.` : "Codex gets it when its current turn ends.");
+    }
+    this._startTurn(id, text, room);
     return "sent";
   }
 
@@ -192,10 +208,11 @@ class CodexAdapter {
     return state;
   }
 
-  _startTurn(id, text) {
+  _startTurn(id, text, room = null) {
     this.turnActive = true;
-    this.rpc("turn/start", { threadId: this.rootId, input: [{ type: "text", text, text_elements: [] }] })
-      .then(() => this._status(id, "sent", text, "Codex is starting on it."))
+    const what = room ? deliveredWhat(room.images, room.context) : "";
+    this.rpc("turn/start", { threadId: this.rootId, input: turnInput(text, room) })
+      .then(() => this._status(id, "sent", text, what ? `Codex is starting on it, ${what}.` : "Codex is starting on it."))
       .catch((e) => {
         this.turnActive = false;
         this._status(id, "failed", text, "Codex did not take it: " + String(e && e.message ? e.message : e));
@@ -278,7 +295,7 @@ class CodexAdapter {
         this.turnActive = false;
         this.city.activity(PARENT, { building: "square", action: "idle" });
         const next = this.queued.shift();
-        if (next) this._startTurn(next.id, next.text);
+        if (next) this._startTurn(next.id, next.text, next.room);
       } else {
         this.city.done(agentId, /fail|error/i.test(status) ? "failed" : /interrupt|cancel/i.test(status) ? "cancelled" : "success");
       }
@@ -363,6 +380,27 @@ class CodexAdapter {
   }
 }
 
+/**
+ * The `turn/start` input for an instruction. The pictures go in as `localImage`
+ * items (a UserInput variant in codex-cli 0.174.0's app-server schema, generated
+ * with `codex app-server generate-ts --experimental`), so the model sees them
+ * directly; the text also names their paths and says what each one is.
+ */
+function turnInput(text, room = null) {
+  if (!room) return [{ type: "text", text, text_elements: [] }];
+  const parts = [`Instruction from the user, confirmed in Thinking Glasses (the AR companion app this session reports to): "${text}"`];
+  if (room.images.length) {
+    parts.push(
+      `They asked this about something they are looking at. The attached ${room.images.length === 1 ? "image is" : "images are"} from ${sourcePhrase(room.context)}, ` +
+        `also saved as ${pictureWords(room.images).join("; ")}. Look at ${room.images.length === 1 ? "it" : "them"} before you answer or change anything.`
+    );
+  } else {
+    parts.push("They asked this about something they are looking at; no picture came with it, only what the Lens measured.");
+  }
+  parts.push(...describeContext(room.context));
+  return [{ type: "text", text: parts.join(" "), text_elements: [] }, ...room.images.map((img) => ({ type: "localImage", path: img.path }))];
+}
+
 function clip(s, n = 80) {
   if (!s) return "";
   // Codex wraps commands in a shell launcher on Windows; show the command itself.
@@ -370,4 +408,4 @@ function clip(s, n = 80) {
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
 }
 
-module.exports = { CodexAdapter };
+module.exports = { CodexAdapter, turnInput };
