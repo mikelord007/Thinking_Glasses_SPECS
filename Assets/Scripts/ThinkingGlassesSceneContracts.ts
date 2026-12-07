@@ -33,14 +33,31 @@ export const RuntimeNames = {
   bubblePrefix: "Bubble_", // CityRoot/BubblesRoot/Bubble_<agentId>
   handRaisedMarker: "HandRaised", // child of a figure, enabled iff the hand is up
   outline: "Outline", // child of a figure, enabled iff hovered via its bubble
-  roof: "Roof", // CityRoot/BuildingSlot<i>/Roof - Interactable pinch target
-  roofOpenMarker: "RoofOpenMarker", // CityRoot/BuildingSlot<i>/RoofOpenMarker, enabled iff open
   bubbleGlow: "HoverGlow",
+  districtsRoot: "DistrictsRoot", // CityRoot/DistrictsRoot
+  districtPrefix: "District_", // CityRoot/DistrictsRoot/District_<districtId>
+  districtPick: "Pick", // child of a district - Interactable pinch target covering the block
+  districtMesh: "Mesh",
+  districtFrame: "HoverFrame", // enabled while hovered or open
+  districtFocusMarker: "FocusMarker", // enabled iff this district's neighbourhood is open
+  districtBeam: "Beam",
+  ground: "Ground", // CityRoot/Ground - paving, streets, square, parks
+  focusRoot: "FocusRoot", // CityRoot/FocusRoot - exists only while a neighbourhood is open
+  focusPlatform: "Platform",
+  focusFilePrefix: "FocusFile_", // CityRoot/FocusRoot/FocusFile_<plot> - Interactable pinch target
   bubbleConnector: "Connector",
 };
 
 export function figureName(agentId: string): string {
   return RuntimeNames.figurePrefix + agentId;
+}
+
+export function districtName(districtId: string): string {
+  return RuntimeNames.districtPrefix + districtId;
+}
+
+export function focusFileName(plot: number): string {
+  return RuntimeNames.focusFilePrefix + plot;
 }
 
 export function bubbleName(agentId: string): string {

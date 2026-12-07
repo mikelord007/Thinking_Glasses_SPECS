@@ -12,8 +12,8 @@
  * Must not: build geometry, open sockets, or hold domain state of its own.
  * Replay and Live differ ONLY in which SessionFeed is held here.
  *
- * Size reason: the only @component of the experience - 22 @inputs, the event
- * path and the 16 LEAF getters live together so the test surface is one class.
+ * Size reason: the only @component of the experience - its @inputs, the event
+ * path and the LEAF getters live together so the test surface is one class.
  */
 
 import { ThinkingGlassesModeBarUI } from "./ThinkingGlassesModeBarUI";
@@ -21,14 +21,14 @@ import { ThinkingGlassesQuestionCardUI } from "./ThinkingGlassesQuestionCardUI";
 import { ThinkingGlassesLabelsUI } from "./ThinkingGlassesLabelsUI";
 import { ThinkingGlassesOffscreenArrowUI } from "./ThinkingGlassesOffscreenArrowUI";
 import { FeedEvent, FeedStatus, SessionFeed, parseEvent } from "./ThinkingGlassesProtocol";
-import { CityEffect, RequestState, ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
+import { CityEffect, DistrictState, FileState, RequestState, ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
 import { ThinkingGlassesBubbleController } from "./ThinkingGlassesBubbleController";
 import { ThinkingGlassesAttentionController } from "./ThinkingGlassesAttentionController";
 import { ThinkingGlassesReplayFeed } from "./ThinkingGlassesReplayFeed";
 import { ThinkingGlassesLiveFeed } from "./ThinkingGlassesLiveFeed";
-import { CARD_BOTTOM_Y_CM, SQUARE_SLOT, cardBottomLocal, tagCenterLocal } from "./ThinkingGlassesCityLayout";
-import { DEFAULT_BUILDING_NAMES, ModeLabels } from "./ThinkingGlassesSceneContracts";
+import { FOCUS_TAG_LOCAL, SQUARE_SLOT, cardBottomLocal } from "./ThinkingGlassesCityLayout";
+import { ModeLabels } from "./ThinkingGlassesSceneContracts";
 
 const requestChime = requireAsset("../GeneratedSFX/RequestChime.wav") as AudioTrackAsset;
 
@@ -54,12 +54,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   // ---- Authored scene objects ----
   @input
   cityRoot!: SceneObject;
-  @input
-  buildingSlot0!: SceneObject;
-  @input
-  buildingSlot1!: SceneObject;
-  @input
-  buildingSlot2!: SceneObject;
   @input
   @hint("Anchor for the parent agent; cards for square/parent requests open above it")
   townSquare!: SceneObject;
@@ -102,6 +96,9 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   @input
   @widget(new SliderWidget(0, 1, 0.05))
   chimeVolume: number = 0.6;
+  @input
+  @hint("Print frame time and city size to the log every few seconds")
+  logFrameStats: boolean = false;
 
   private state!: ThinkingGlassesCityState;
   private city!: ThinkingGlassesCityController;
@@ -115,6 +112,12 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private sentTimer: number = 0;
   private lastCardStatusKey: string = "";
   private lastTagKey: string = "";
+  private hoveredPath: string = "";
+  private frameCount: number = 0;
+  private frameSum: number = 0;
+  private frameMax: number = 0;
+  private lastFrameAvgMs: number = 0;
+  private lastFrameMaxMs: number = 0;
 
   onAwake(): void {
     const missing = this.findMissingInputs();
@@ -135,7 +138,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     const refs: { [name: string]: any } = {
       modeBar: this.modeBar, questionCard: this.questionCard, labels: this.labels,
       offscreenArrow: this.offscreenArrow, cityRoot: this.cityRoot,
-      buildingSlot0: this.buildingSlot0, buildingSlot1: this.buildingSlot1, buildingSlot2: this.buildingSlot2,
       townSquare: this.townSquare, figuresRoot: this.figuresRoot, bubblesRoot: this.bubblesRoot,
       bubbleTemplate: this.bubbleTemplate, camera: this.camera, chimeAudio: this.chimeAudio,
       vertexColorMaterial: this.vertexColorMaterial,
@@ -152,7 +154,6 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.city = new ThinkingGlassesCityController(
       {
         cityRoot: this.cityRoot,
-        buildingSlots: [this.buildingSlot0, this.buildingSlot1, this.buildingSlot2],
         figuresRoot: this.figuresRoot,
         material: this.vertexColorMaterial,
       },
@@ -167,7 +168,22 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.attention.chimeVolume = this.chimeVolume;
 
     // Pinches and hovers on the city.
-    this.city.onRoofPinched = (buildingId) => this.applyEffects(this.state.toggleRoof(buildingId));
+    const toggleDistrict = (districtId: string) => {
+      this.hoveredPath = "";
+      this.applyEffects(this.state.toggleDistrict(districtId));
+    };
+    this.city.onDistrictPinched = toggleDistrict;
+    this.labels.onDistrictLabelPinched = toggleDistrict;
+    this.city.onFilePinched = (_districtId, path) => {
+      // Pinching the selected building again clears the selection.
+      this.city.setSelectedPath(this.city.getSelectedPath() === path ? "" : path);
+      this.refreshDetail();
+    };
+    this.city.onFileHover = (_districtId, path, hovered) => {
+      if (hovered) this.hoveredPath = path;
+      else if (this.hoveredPath === path) this.hoveredPath = "";
+      this.refreshDetail();
+    };
     this.bubbles.onBubblePinched = (_agentId, requestId) => this.applyEffects(this.state.openCard(requestId));
     this.bubbles.onBubbleHover = (agentId, hovered) => {
       const figure = this.city.getFigure(agentId);
@@ -180,7 +196,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.questionCard.onAnswer.add((e) => this.onAnswerChosen(e.requestId, e.answer));
     this.questionCard.onClose.add(() => this.applyEffects(this.state.closeCard()));
 
-    // Opening presentation: idle in Replay, three empty buildings, no figures.
+    // Opening presentation: idle in Replay, streets and parks, no figures.
     this.mode = "replay";
     this.questionCard.hide();
     this.labels.hideInteriorTag();
@@ -201,6 +217,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       return;
     }
     const dt = getDeltaTime();
+    this.trackFrame(dt);
     if (this.feed) this.feed.update(dt);
     this.city.update(dt);
     this.syncBubbleAnchors();
@@ -236,6 +253,8 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.sentTimer = 0;
     this.lastCardStatusKey = "";
     this.lastTagKey = "";
+    this.hoveredPath = "";
+    this.refreshLabels();
   }
 
   private attachFeed(feed: SessionFeed): void {
@@ -307,9 +326,11 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
         this.bubbles.removeAll();
         this.sentTimer = 0;
         labelsDirty = true;
-      } else if (fx.kind === "buildingsChanged" || fx.kind === "sessionRefreshed") {
+      } else if (fx.kind === "districtsChanged" || fx.kind === "sessionRefreshed" || fx.kind === "districtFiles") {
+        // A new or taller building moves its district's name plate.
         labelsDirty = true;
-      } else if (fx.kind === "buildingFiles") {
+        this.lastTagKey = "";
+      } else if (fx.kind === "districtHighlight") {
         this.lastTagKey = "";
       } else if (fx.kind === "requestNew") {
         newRequests.push(fx.requestId);
@@ -341,15 +362,16 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
   // ------------------------------------------------------------ view pushes
 
+  /** One floating name plate per district, above its skyline. */
   private refreshLabels(): void {
-    const buildings = this.state.getBuildings();
-    const idleReplay = this.mode === "replay" && this.state.getSession() === null;
-    for (let slot = 0; slot < 3; slot++) {
-      let name: string | null = null;
-      if (slot < buildings.length) name = buildings[slot].name;
-      else if (idleReplay) name = DEFAULT_BUILDING_NAMES[slot];
-      this.labels.setBuildingLabel(slot, name);
+    const districts = this.state.getDistricts();
+    const items: { id: string; name: string; world: vec3 }[] = [];
+    for (let i = 0; i < districts.length; i++) {
+      const local = this.city.getDistrictLabelLocal(districts[i].id);
+      if (!local) continue;
+      items.push({ id: districts[i].id, name: shortDistrictName(districts[i].name), world: this.city.localToWorld(local) });
     }
+    this.labels.setDistrictLabels(items, this.cameraPosition());
   }
 
   /** One bubble per owner: visible while its request is pending, hidden while the card is open or after an answer. */
@@ -392,25 +414,24 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     } else if (this.questionCard.isOpen()) {
       // A fast session can resume before "Sent" has been readable: let the hold
       // finish (the timer closes the card) unless another detail wants the space.
-      if (this.sentTimer > 0 && !this.state.getOpenRoofBuildingId()) return;
+      if (this.sentTimer > 0 && !this.state.getOpenDistrictId()) return;
       this.questionCard.hide();
       this.lastCardStatusKey = "";
       this.sentTimer = 0;
     }
 
-    const roofId = this.state.getOpenRoofBuildingId();
-    const building = roofId ? this.state.getBuilding(roofId) : null;
-    if (building && !req) {
-      const key = building.id + "|" + building.module + "|" + building.activeFile + "|" + building.files.join(",");
+    const districtId = this.state.getOpenDistrictId();
+    const district = districtId ? this.state.getDistrict(districtId) : null;
+    if (district && !req) {
+      const shown = this.tagFile(district);
+      const key = district.id + "|" + district.files.length + "|" + district.activeFile + "|" + (shown ? shown.path + shown.lines : "");
       if (key !== this.lastTagKey || !this.labels.isInteriorTagVisible()) {
         this.lastTagKey = key;
-        this.labels.showInteriorTag({
-          slot: building.slot,
-          module: building.module || building.name + " module",
-          files: building.files,
-          activeFile: building.activeFile || null,
-        });
-        this.labels.setInteriorTagPose(this.city.localToWorld(tagCenterLocal(building.slot)), this.cameraPosition());
+        this.labels.showFileTag(this.tagContent(district, shown));
+        this.labels.setInteriorTagPose(
+          this.city.localToWorld(new vec3(FOCUS_TAG_LOCAL.x, FOCUS_TAG_LOCAL.y, FOCUS_TAG_LOCAL.z)),
+          this.cameraPosition()
+        );
       }
     } else if (this.labels.isInteriorTagVisible()) {
       this.labels.hideInteriorTag();
@@ -418,9 +439,34 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     }
   }
 
+  /** The file the tag describes: the one pointed at, else the selected one, else the one being worked on. */
+  private tagFile(d: DistrictState): FileState | null {
+    const want = this.hoveredPath || this.city.getSelectedPath() || d.activeFile;
+    if (!want) return null;
+    for (let i = 0; i < d.files.length; i++) if (d.files[i].path === want) return d.files[i];
+    return null;
+  }
+
+  private tagContent(d: DistrictState, f: FileState | null): { title: string; rows: { text: string; accent: boolean }[]; activeFile: string } {
+    const rows: { text: string; accent: boolean }[] = [];
+    const activeName = this.state.getHighlightedFile(d.id);
+    if (f) {
+      const active = f.path === d.activeFile;
+      rows.push({ text: (active ? "editing: " : "") + f.name, accent: active });
+      if (f.path !== f.name) rows.push({ text: f.path, accent: false });
+      if (f.lines > 0) rows.push({ text: f.lines + " lines", accent: false });
+      if (this.city.getSelectedPath() === f.path) rows.push({ text: "selected", accent: false });
+    } else {
+      rows.push({ text: "Point at a building to see its file", accent: false });
+      rows.push({ text: "Pinch the district again to close", accent: false });
+    }
+    const count = d.files.length + (d.files.length === 1 ? " file" : " files");
+    return { title: d.name + "  -  " + count, rows: rows, activeFile: activeName };
+  }
+
   private openCardFor(req: RequestState): void {
     const owner = req.ownerAgentId ? this.state.getAgent(req.ownerAgentId) : null;
-    const slot = owner ? this.state.getBuildingSlot(owner.building) : SQUARE_SLOT;
+    const lot = owner ? this.state.getDistrictLot(owner.building) : SQUARE_SLOT;
     this.questionCard.showQuestion({
       requestId: req.requestId,
       title: (owner ? owner.label : "Agent") + " asks",
@@ -429,13 +475,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       replyChannel: req.replyChannel,
     });
     // Posed once on open, then it stays put: looking away never moves or closes it.
-    let bottom: vec3;
-    if (slot === SQUARE_SLOT) {
-      const up = this.cityRoot.getTransform().up;
-      bottom = this.townSquare.getTransform().getWorldPosition().add(up.uniformScale(CARD_BOTTOM_Y_CM));
-    } else {
-      bottom = this.city.localToWorld(cardBottomLocal(slot));
-    }
+    const bottom = this.city.localToWorld(cardBottomLocal(lot));
     this.questionCard.setPose(bottom, this.cameraPosition());
     this.lastCardStatusKey = "";
   }
@@ -452,6 +492,19 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.lastCardStatusKey = key;
     if (status === "sending" || status === "sent") this.questionCard.setStatus(status, req.answer);
     else this.questionCard.setStatus(status);
+  }
+
+  private trackFrame(dt: number): void {
+    this.frameCount++;
+    this.frameSum += dt;
+    if (dt > this.frameMax) this.frameMax = dt;
+    if (this.frameSum < 3) return;
+    this.lastFrameAvgMs = (this.frameSum / this.frameCount) * 1000;
+    this.lastFrameMaxMs = this.frameMax * 1000;
+    if (this.logFrameStats) print("[ThinkingGlassesMain] " + this.getFrameStats());
+    this.frameCount = 0;
+    this.frameSum = 0;
+    this.frameMax = 0;
   }
 
   private cameraPosition(): vec3 {
@@ -502,8 +555,39 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   getCardStatusText(): string {
     return this.started ? this.questionCard.getStatusText() : "";
   }
-  isRoofOpen(buildingId: string): boolean {
-    return this.started && this.city.isRoofOpen(buildingId);
+  /** True while that district's enlarged neighbourhood is open. */
+  isDistrictOpen(districtId: string): boolean {
+    return this.started && this.state.getOpenDistrictId() === districtId && this.city.isDistrictOpen(districtId);
+  }
+  /** Lot index of a district on the city grid, -1 when unknown. */
+  getDistrictLot(districtId: string): number {
+    return this.started ? this.state.getDistrictLot(districtId) : -1;
+  }
+  getDistrictCount(): number {
+    return this.started ? this.state.getDistricts().length : 0;
+  }
+  /** Number of file buildings in the whole city. */
+  getBuildingCount(): number {
+    return this.started ? this.state.getFileCount() : 0;
+  }
+  /** "lot:plot" of a file, "" when the city does not have it. */
+  getFilePlot(districtId: string, path: string): string {
+    const d = this.started ? this.state.getDistrict(districtId) : null;
+    const f = d ? this.state.findFile(d, path) : null;
+    return d && f ? d.lot + ":" + f.plot : "";
+  }
+  /** World position of a file's roof at overview scale (zero when unknown). */
+  getFileRoofWorld(districtId: string, path: string): vec3 {
+    const local = this.started ? this.city.getFileRoofLocal(districtId, path) : null;
+    return local ? this.city.localToWorld(local) : vec3.zero();
+  }
+  getSelectedFile(): string {
+    return this.started ? this.city.getSelectedPath() : "";
+  }
+  /** Average and worst frame time over the last ~3 s window, plus the city's size. */
+  getFrameStats(): string {
+    return "frame avg " + this.lastFrameAvgMs.toFixed(1) + " ms, max " + this.lastFrameMaxMs.toFixed(1) + " ms, " +
+      this.getDistrictCount() + " districts, " + this.getBuildingCount() + " buildings";
   }
   getHighlightedFile(buildingId: string): string {
     return this.started ? this.state.getHighlightedFile(buildingId) : "";
@@ -527,4 +611,16 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     }
     this.handleEvent(e);
   }
+}
+
+/** A plate has room for about 14 characters: keep the end of a long folder path. */
+function shortDistrictName(name: string): string {
+  if (name.length <= 14) return name;
+  const parts = name.split("/");
+  const last = parts[parts.length - 1];
+  if (parts.length >= 2) {
+    const two = parts[parts.length - 2] + "/" + last;
+    if (two.length <= 14) return two;
+  }
+  return last;
 }

@@ -1,8 +1,9 @@
 /**
  * ThinkingGlassesCityState - the domain state of the city.
  *
- * Owns: the session, the building slots, the agents, the input requests and the
- * single open detail ("none" | "roof:<buildingId>" | "card:<requestId>"), plus
+ * Owns: the session, the districts (folders) with their file buildings, the
+ * agents, the input requests and the single open detail
+ * ("none" | "district:<districtId>" | "card:<requestId>"), plus
  * the idempotent apply(event) reducer and the user intents. Every mutation
  * returns the CityEffect list that the views replay.
  *
@@ -23,26 +24,44 @@ import {
   AgentRole,
   AgentSpawnEvent,
   BuildingFilesEvent,
+  DistrictAddedEvent,
+  DistrictSpec,
   FeedEvent,
+  FileAddedEvent,
+  FileRemovedEvent,
+  FileSpec,
+  FileTouchEvent,
   InputAckEvent,
   InputRequestEvent,
-  MAX_BUILDINGS,
-  MAX_FILES_PER_BUILDING,
+  MAX_DISTRICTS,
+  MAX_SIDE,
   Provider,
   ReplyChannel,
   ResumeEvent,
   SessionEndEvent,
   SessionStartEvent,
   SQUARE,
+  basename,
+  clampTier,
+  v1File,
 } from "./ThinkingGlassesProtocol";
 import { MAX_WORKERS } from "./ThinkingGlassesCityLayout";
 
 export type RequestStatus = "pending" | "open" | "sending" | "acked" | "cleared";
-export interface SessionInfo { provider: Provider; sessionId: string; task: string; ended: boolean }
-export interface BuildingState { slot: number; id: string; name: string; files: string[]; activeFile: string; module: string }
+export interface SessionInfo { provider: Provider; sessionId: string; task: string; repo: string; ended: boolean }
+export interface FileState { path: string; name: string; plot: number; tier: number; lines: number }
+export interface DistrictState {
+  id: string; name: string; path: string;
+  lot: number;                 // 0..MAX_DISTRICTS-1, never changes
+  side: number;                // side x side plots; only grows
+  files: FileState[];
+  activeFile: string;          // path of the file last worked on, "" when none
+  module: string;
+}
 export interface AgentState {
   agentId: string; role: AgentRole; label: string;
-  building: string;            // a known building id, or SQUARE
+  building: string;            // a known district id, or SQUARE
+  path: string;                // path of the file it works on inside that district, "" when none
   action: AgentAction; file: string; module: string; detail: string;   // "" when none
   handRaised: boolean; done: boolean;
 }
@@ -57,8 +76,9 @@ export type CityEffect =
   | { kind: "reset" }                               // everything was cleared (new session)
   | { kind: "sessionRefreshed" }                    // same sessionId again: nothing reset
   | { kind: "sessionEnded" }
-  | { kind: "buildingsChanged" }                    // names/slots changed
-  | { kind: "buildingFiles"; buildingId: string }   // files or active file of one building changed
+  | { kind: "districtsChanged" }                    // the set of districts changed
+  | { kind: "districtFiles"; districtId: string }   // files of one district changed (geometry)
+  | { kind: "districtHighlight"; districtId: string } // only the active file of one district changed
   | { kind: "agentSpawned"; agentId: string }
   | { kind: "agentMoved"; agentId: string }
   | { kind: "agentChanged"; agentId: string }       // action / file / handRaised / done changed
@@ -69,23 +89,12 @@ export type CityEffect =
   | { kind: "detailChanged" };
 
 const DETAIL_NONE = "none";
-const ROOF_PREFIX = "roof:";
+const DISTRICT_PREFIX = "district:";
 const CARD_PREFIX = "card:";
-
-function basename(path: string): string {
-  const a = path.lastIndexOf("/");
-  const b = path.lastIndexOf("\\");
-  const cut = a > b ? a : b;
-  return cut >= 0 ? path.substring(cut + 1) : path;
-}
-
-function trimFiles(files: string[]): void {
-  if (files.length > MAX_FILES_PER_BUILDING) files.length = MAX_FILES_PER_BUILDING;
-}
 
 export class ThinkingGlassesCityState {
   private session: SessionInfo | null = null;
-  private buildings: BuildingState[] = [];
+  private districts: DistrictState[] = [];
   private agents: AgentState[] = [];
   private agentById: { [id: string]: AgentState } = {};
   private requests: RequestState[] = [];
@@ -101,6 +110,10 @@ export class ThinkingGlassesCityState {
     switch (e.type) {
       case "session_start": return this.onSessionStart(e);
       case "building_files": return this.onBuildingFiles(e);
+      case "district_added": return this.onDistrictAdded(e);
+      case "file_added": return this.onFileAdded(e);
+      case "file_touch": return this.onFileTouch(e);
+      case "file_removed": return this.onFileRemoved(e);
       case "agent_spawn": return this.onAgentSpawn(e);
       case "agent_activity": return this.onAgentActivity(e);
       case "input_request": return this.onInputRequest(e);
@@ -114,7 +127,7 @@ export class ThinkingGlassesCityState {
 
   reset(): void {
     this.session = null;
-    this.buildings = [];
+    this.districts = [];
     this.agents = [];
     this.agentById = {};
     this.requests = [];
@@ -127,33 +140,159 @@ export class ThinkingGlassesCityState {
   private onSessionStart(e: SessionStartEvent): CityEffect[] {
     if (this.session && this.session.sessionId === e.sessionId) {
       this.session.ended = false;
+      // A refresh after a reconnect: keep everything, add what appeared meanwhile.
+      const fresh = e.districts || [];
+      for (let i = 0; i < fresh.length; i++) {
+        const known = this.getDistrict(fresh[i].id);
+        if (!known) {
+          this.addDistrict(fresh[i]);
+          continue;
+        }
+        for (let j = 0; j < fresh[i].files.length; j++) {
+          if (!this.findFileExact(known, fresh[i].files[j].path)) this.addFile(known, fresh[i].files[j]);
+        }
+      }
       return [{ kind: "sessionRefreshed" }];
     }
     this.reset();
-    this.session = { provider: e.provider, sessionId: e.sessionId, task: e.task || "", ended: false };
-    const specs = e.buildings || [];
-    for (let i = 0; i < specs.length && this.buildings.length < MAX_BUILDINGS; i++) {
-      const spec = specs[i];
-      if (!spec || !spec.id || spec.id === SQUARE || this.getBuilding(spec.id)) continue;
-      const files = (spec.files || []).slice(0, MAX_FILES_PER_BUILDING);
-      this.buildings.push({
-        slot: this.buildings.length, id: spec.id, name: spec.name || spec.id,
-        files: files, activeFile: "", module: "",
-      });
-    }
-    return [{ kind: "reset" }, { kind: "buildingsChanged" }];
+    this.session = { provider: e.provider, sessionId: e.sessionId, task: e.task || "", repo: e.repo || "", ended: false };
+    const specs = e.districts || [];
+    for (let i = 0; i < specs.length; i++) this.addDistrict(specs[i]);
+    return [{ kind: "reset" }, { kind: "districtsChanged" }];
   }
 
-  private onBuildingFiles(e: BuildingFilesEvent): CityEffect[] {
-    const b = this.getBuilding(e.building);
-    if (!b) return [];
-    const files = (e.files || []).slice(0, MAX_FILES_PER_BUILDING);
-    if (b.activeFile !== "" && files.indexOf(b.activeFile) < 0) {
-      files.unshift(b.activeFile);
-      trimFiles(files);
+  // -------------------------------------------------------------- districts
+
+  private lotTaken(lot: number): boolean {
+    for (let i = 0; i < this.districts.length; i++) if (this.districts[i].lot === lot) return true;
+    return false;
+  }
+
+  private addDistrict(spec: DistrictSpec): DistrictState | null {
+    if (!spec || !spec.id || spec.id === SQUARE || this.getDistrict(spec.id)) return null;
+    if (this.districts.length >= MAX_DISTRICTS) return null;
+    let lot = spec.lot;
+    if (lot < 0 || lot >= MAX_DISTRICTS || this.lotTaken(lot)) {
+      lot = 0;
+      while (this.lotTaken(lot)) lot++;
     }
-    b.files = files;
-    return [{ kind: "buildingFiles", buildingId: b.id }];
+    const d: DistrictState = {
+      id: spec.id, name: spec.name || spec.id, path: spec.path || "", lot: lot,
+      side: Math.max(2, Math.min(MAX_SIDE, spec.side || 2)), files: [], activeFile: "", module: "",
+    };
+    this.districts.push(d);
+    const files = spec.files || [];
+    for (let i = 0; i < files.length; i++) this.addFile(d, files[i]);
+    return d;
+  }
+
+  /** Exact path first, then the same basename (v1 events only know names). */
+  findFile(d: DistrictState, pathOrName: string): FileState | null {
+    if (!pathOrName) return null;
+    for (let i = 0; i < d.files.length; i++) if (d.files[i].path === pathOrName) return d.files[i];
+    const base = basename(pathOrName);
+    for (let i = 0; i < d.files.length; i++) if (d.files[i].name === base) return d.files[i];
+    return null;
+  }
+
+  private plotTaken(d: DistrictState, plot: number): boolean {
+    for (let i = 0; i < d.files.length; i++) if (d.files[i].plot === plot) return true;
+    return false;
+  }
+
+  /**
+   * Adds a file on its plot. A plot that is missing or already taken becomes the
+   * lowest free one; nobody else moves. Returns null when the district is full.
+   */
+  private addFile(d: DistrictState, spec: FileSpec): FileState | null {
+    if (!spec || !spec.path) return null;
+    let plot = spec.plot;
+    if (plot < 0 || this.plotTaken(d, plot)) {
+      plot = 0;
+      while (this.plotTaken(d, plot)) plot++;
+    }
+    while (plot >= d.side * d.side && d.side < MAX_SIDE) d.side++;
+    if (plot >= d.side * d.side) return null;
+    const f: FileState = {
+      path: spec.path, name: spec.name || basename(spec.path), plot: plot,
+      tier: clampTier(spec.tier), lines: spec.lines || 0,
+    };
+    d.files.push(f);
+    return f;
+  }
+
+  private onDistrictAdded(e: DistrictAddedEvent): CityEffect[] {
+    return this.addDistrict(e.district) ? [{ kind: "districtsChanged" }] : [];
+  }
+
+  private onFileAdded(e: FileAddedEvent): CityEffect[] {
+    const d = this.getDistrict(e.district);
+    if (!d) return [];
+    if (e.side > d.side) d.side = e.side;
+    const known = this.findFileExact(d, e.file.path);
+    if (known) {
+      if (known.tier === clampTier(e.file.tier)) return [];
+      known.tier = clampTier(e.file.tier);
+      known.lines = e.file.lines || 0;
+      return [{ kind: "districtFiles", districtId: d.id }];
+    }
+    return this.addFile(d, e.file) ? [{ kind: "districtFiles", districtId: d.id }] : [];
+  }
+
+  private findFileExact(d: DistrictState, path: string): FileState | null {
+    for (let i = 0; i < d.files.length; i++) if (d.files[i].path === path) return d.files[i];
+    return null;
+  }
+
+  private onFileTouch(e: FileTouchEvent): CityEffect[] {
+    const d = this.getDistrict(e.district);
+    if (!d) return [];
+    let f = this.findFileExact(d, e.path);
+    let geometry = false;
+    if (!f) {
+      f = this.addFile(d, { path: e.path, name: basename(e.path), plot: -1, tier: e.tier, lines: e.lines });
+      if (!f) return [];
+      geometry = true;
+    } else if (f.tier !== e.tier) {
+      f.tier = e.tier;
+      geometry = true;
+    }
+    f.lines = e.lines;
+    d.activeFile = f.path;
+    if (geometry) return [{ kind: "districtFiles", districtId: d.id }];
+    // A repeated touch of the same file still re-triggers the highlight pulse.
+    return [{ kind: "districtHighlight", districtId: d.id }];
+  }
+
+  private onFileRemoved(e: FileRemovedEvent): CityEffect[] {
+    const d = this.getDistrict(e.district);
+    if (!d) return [];
+    const f = this.findFileExact(d, e.path);
+    if (!f) return [];
+    d.files.splice(d.files.indexOf(f), 1);
+    if (d.activeFile === f.path) d.activeFile = "";
+    const effects: CityEffect[] = [{ kind: "districtFiles", districtId: d.id }];
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
+      if (a.building === d.id && a.path === f.path) {
+        a.path = "";
+        effects.push({ kind: "agentMoved", agentId: a.agentId });
+      }
+    }
+    return effects;
+  }
+
+  /** v1: the files listed for a building. New names get buildings; nothing is removed. */
+  private onBuildingFiles(e: BuildingFilesEvent): CityEffect[] {
+    const d = this.getDistrict(e.building);
+    if (!d) return [];
+    let changed = false;
+    const files = e.files || [];
+    for (let i = 0; i < files.length; i++) {
+      if (this.findFile(d, files[i])) continue;
+      if (this.addFile(d, v1File(files[i], -1))) changed = true;
+    }
+    return changed ? [{ kind: "districtFiles", districtId: d.id }] : [];
   }
 
   /** Adds an agent, or returns null when it is a worker beyond the cap. */
@@ -163,7 +302,7 @@ export class ThinkingGlassesCityState {
     if (actualRole === "worker" && this.workerCount >= MAX_WORKERS) return null;
     const agent: AgentState = {
       agentId: agentId, role: actualRole, label: label || agentId,
-      building: SQUARE, action: "idle", file: "", module: "", detail: "",
+      building: SQUARE, path: "", action: "idle", file: "", module: "", detail: "",
       handRaised: false, done: false,
     };
     this.agents.push(agent);
@@ -189,49 +328,53 @@ export class ThinkingGlassesCityState {
       effects.push({ kind: "agentSpawned", agentId: agent.agentId });
     }
 
-    let building: BuildingState | null = null;
-    if (agent.role !== "parent") building = this.getBuilding(e.building);
-    const buildingId = building ? building.id : SQUARE;
-    if (agent.building !== buildingId) {
-      agent.building = buildingId;
+    // The district is resolved for every agent (a parent's edit still lights its
+    // plot); only workers leave the square to stand there.
+    const district = this.getDistrict(e.building);
+    let file: FileState | null = null;
+    let geometry = false;
+    const fileKey = e.path || e.file || "";
+    if (district && fileKey) {
+      file = this.findFile(district, fileKey);
+      if (!file) {
+        file = this.addFile(district, { path: fileKey, name: basename(fileKey), plot: -1, tier: 2, lines: 0 });
+        geometry = file !== null;
+      }
+      // An edit can move a file into another size tier: its building changes.
+      if (file && e.tier && file.tier !== e.tier) {
+        file.tier = e.tier;
+        geometry = true;
+      }
+      if (file && e.lines !== undefined) file.lines = e.lines;
+    }
+
+    const standsAt = district && agent.role !== "parent" ? district.id : SQUARE;
+    const standsOn = standsAt !== SQUARE && file ? file.path : "";
+    if (agent.building !== standsAt || agent.path !== standsOn) {
+      agent.building = standsAt;
+      agent.path = standsOn;
       effects.push({ kind: "agentMoved", agentId: agent.agentId });
     }
 
     agent.action = e.action;
-    agent.file = e.file || "";
+    agent.file = e.file || (file ? file.name : "");
     agent.module = e.module || "";
     agent.detail = e.detail || "";
     agent.done = false;
     effects.push({ kind: "agentChanged", agentId: agent.agentId });
 
-    if (building) {
-      let changed = false;
-      if (e.file) {
-        let entry = "";
-        if (building.files.indexOf(e.file) >= 0) {
-          entry = e.file;
-        } else {
-          const base = basename(e.file);
-          for (let i = 0; i < building.files.length; i++) {
-            if (basename(building.files[i]) === base) { entry = building.files[i]; break; }
-          }
-          if (entry === "") {
-            entry = base !== "" ? base : e.file;
-            building.files.unshift(entry);
-            trimFiles(building.files);
-            changed = true;
-          }
-        }
-        if (building.activeFile !== entry) {
-          building.activeFile = entry;
-          changed = true;
-        }
+    if (district) {
+      let highlight = false;
+      if (file && district.activeFile !== file.path) {
+        district.activeFile = file.path;
+        highlight = true;
       }
-      if (e.module && building.module !== e.module) {
-        building.module = e.module;
-        changed = true;
+      if (e.module && district.module !== e.module) {
+        district.module = e.module;
+        highlight = true;
       }
-      if (changed) effects.push({ kind: "buildingFiles", buildingId: building.id });
+      if (geometry) effects.push({ kind: "districtFiles", districtId: district.id });
+      else if (highlight) effects.push({ kind: "districtHighlight", districtId: district.id });
     }
     return effects;
   }
@@ -332,18 +475,25 @@ export class ThinkingGlassesCityState {
   // ---------------------------------------------------------------- getters
 
   getSession(): SessionInfo | null { return this.session; }
-  getBuildings(): BuildingState[] { return this.buildings; }
+  getDistricts(): DistrictState[] { return this.districts; }
 
-  getBuilding(buildingId: string): BuildingState | null {
-    for (let i = 0; i < this.buildings.length; i++) {
-      if (this.buildings[i].id === buildingId) return this.buildings[i];
+  getDistrict(districtId: string): DistrictState | null {
+    for (let i = 0; i < this.districts.length; i++) {
+      if (this.districts[i].id === districtId) return this.districts[i];
     }
     return null;
   }
 
-  getBuildingSlot(buildingId: string): number {
-    const b = this.getBuilding(buildingId);
-    return b ? b.slot : -1;
+  /** Lot of a district, or -1 for the square / an unknown id. */
+  getDistrictLot(districtId: string): number {
+    const d = this.getDistrict(districtId);
+    return d ? d.lot : -1;
+  }
+
+  getFileCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.districts.length; i++) n += this.districts[i].files.length;
+    return n;
   }
 
   getAgents(): AgentState[] { return this.agents; }
@@ -376,13 +526,14 @@ export class ThinkingGlassesCityState {
     return this.openDetail.indexOf(CARD_PREFIX) === 0 ? this.openDetail.substring(CARD_PREFIX.length) : "";
   }
 
-  getOpenRoofBuildingId(): string {
-    return this.openDetail.indexOf(ROOF_PREFIX) === 0 ? this.openDetail.substring(ROOF_PREFIX.length) : "";
+  getOpenDistrictId(): string {
+    return this.openDetail.indexOf(DISTRICT_PREFIX) === 0 ? this.openDetail.substring(DISTRICT_PREFIX.length) : "";
   }
 
-  getHighlightedFile(buildingId: string): string {
-    const b = this.getBuilding(buildingId);
-    return b ? b.activeFile : "";
+  /** Name of the file last worked on in a district, "" when none. */
+  getHighlightedFile(districtId: string): string {
+    const d = this.getDistrict(districtId);
+    return d && d.activeFile ? basename(d.activeFile) : "";
   }
 
   // ----------------------------------------------------------- user intents
@@ -404,7 +555,7 @@ export class ThinkingGlassesCityState {
     if (this.getOpenCardRequestId() === requestId) return [];
     const effects: CityEffect[] = [];
     this.releaseOpenCard(effects);            // another card, if any
-    this.openDetail = CARD_PREFIX + requestId; // also closes any roof
+    this.openDetail = CARD_PREFIX + requestId; // also closes any open district
     if (r.status === "pending") {
       r.status = "open";
       effects.push({ kind: "requestChanged", requestId: r.requestId });
@@ -422,16 +573,16 @@ export class ThinkingGlassesCityState {
     return effects;
   }
 
-  toggleRoof(buildingId: string): CityEffect[] {
-    const b = this.getBuilding(buildingId);
+  toggleDistrict(districtId: string): CityEffect[] {
+    const b = this.getDistrict(districtId);
     if (!b) return [];
-    if (this.getOpenRoofBuildingId() === b.id) {
+    if (this.getOpenDistrictId() === b.id) {
       this.openDetail = DETAIL_NONE;
       return [{ kind: "detailChanged" }];
     }
     const effects: CityEffect[] = [];
     this.releaseOpenCard(effects);
-    this.openDetail = ROOF_PREFIX + b.id;
+    this.openDetail = DISTRICT_PREFIX + b.id;
     effects.push({ kind: "detailChanged" });
     return effects;
   }

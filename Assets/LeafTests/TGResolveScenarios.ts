@@ -15,7 +15,7 @@ import {
   QUESTION,
   TGInteractor,
   bubbleObject,
-  buildingSlot,
+  districtObject,
   figureObject,
   findChild,
   getMain,
@@ -54,21 +54,21 @@ export class TGResolveTwoClicksScenario extends Scenario {
     await startReplay(interactor, main)
     await sleep(1500)
 
-    // Open the API roof first, so the bubble pinch has a detail to close.
-    await interactor.pinch("Roof", "BuildingSlot1")
-    await waitUntil(() => main.isRoofOpen("api"), 2000, () => "API roof did not open")
+    // Open the API district first, so the bubble pinch has a detail to close.
+    await interactor.pinch("Pick", "District_api")
+    await waitUntil(() => main.isDistrictOpen("api"), 2000, () => "API district did not open")
     expect(main.labels.isInteriorTagVisible(), "interior tag visible before the request").toBe(true)
 
     await waitForRequest(main)
-    expect(main.isRoofOpen("api"), "roof stays open when the request arrives").toBe(true)
+    expect(main.isDistrictOpen("api"), "district stays open when the request arrives").toBe(true)
 
     // Click 1: the bubble.
     await interactor.pinch("Bubble_" + AGENTS.api)
     await waitUntil(() => main.isCardOpen(), 2000, () => "card did not open on bubble pinch")
     await sleep(200)
-    const marker = findChild(buildingSlot(1), "RoofOpenMarker")
-    expect(main.isRoofOpen("api"), "roof detail closed by the bubble pinch").toBe(false)
-    expect(marker.enabled, "RoofOpenMarker disabled").toBe(false)
+    const marker = findChild(districtObject("api"), "FocusMarker")
+    expect(main.isDistrictOpen("api"), "district detail closed by the bubble pinch").toBe(false)
+    expect(marker.enabled, "FocusMarker disabled").toBe(false)
     expect(main.labels.isInteriorTagVisible(), "interior tag hidden").toBe(false)
     expect(findSceneObjectByName("InteriorTagRoot").enabled, "InteriorTagRoot disabled").toBe(false)
     expect(findSceneObjectByName("QuestionCardRoot").enabled, "QuestionCardRoot enabled").toBe(true)

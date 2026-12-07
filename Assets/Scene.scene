@@ -2713,6 +2713,7 @@
     replayResumeDelaySec: true
     arrowFadeSec: true
     chimeVolume: true
+    logFrameStats: true
   ScriptTypesDefault:
     {}
   ScriptInputs:
@@ -2723,9 +2724,6 @@
       labels: !<MappingBased.AssignableType_3> 5d466572-e163-4736-a221-76c4e1586d1c
       offscreenArrow: !<MappingBased.AssignableType_4> 1517537c-64c2-4f4c-bf83-59e2ffc4fe73
       cityRoot: !<reference.SceneObject> 6c677dca-47ad-48a4-8de0-34f02042dd45
-      buildingSlot0: !<reference.SceneObject> 2b8e98c9-9660-4169-8a41-8b61ae966ea7
-      buildingSlot1: !<reference.SceneObject> b693e380-6b2c-41c8-80ba-80ec7705b274
-      buildingSlot2: !<reference.SceneObject> 94747d75-37a7-48b5-9831-2212aa952958
       townSquare: !<reference.SceneObject> 39510296-23b6-4661-8344-4960f95df047
       figuresRoot: !<reference.SceneObject> c5344006-31ec-42a6-9a30-7dee4b3bdd7e
       bubblesRoot: !<reference.SceneObject> 092ba1fe-8422-40d2-91e7-25145094ec0b
@@ -2739,6 +2737,7 @@
       replayResumeDelaySec: 2.500000
       arrowFadeSec: !<float> 3.000000
       chimeVolume: 0.600000
+      logFrameStats: false
   ScriptTypes:
     "":
       {}

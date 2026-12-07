@@ -1,8 +1,8 @@
 /**
  * Done criterion 1 - "Replay: I can read the city from my chair."
- * Start Replay -> "Replay" label, one parent at the town square, three workers in front of
- * Web / API / Tests; walk the camera around the desk and the city stays put; pinch the API
- * roof -> open + waitlist file highlighted; pinch again -> closed.
+ * Start Replay -> "Replay" label, one parent at the town square, three workers on their
+ * Web / API / Tests districts; walk the camera around the desk and the city stays put; pinch the API
+ * district -> neighbourhood open + waitlist file highlighted; pinch again -> closed.
  */
 import {Scenario} from "Leaf.lspkg/Scenarios/scenario/Scenario"
 import {expect} from "Leaf.lspkg/Utils/common/Expect"
@@ -11,11 +11,10 @@ import {
   AGENTS,
   BUILDINGS,
   CameraPin,
-  SLOT_LAYOUT,
   TGInteractor,
   WAITLIST_FILE,
   WORKERS,
-  buildingSlot,
+  districtObject,
   figureObject,
   figureObjects,
   findChild,
@@ -25,6 +24,7 @@ import {
   toCityLocal,
   waitFiguresSettled,
 } from "./ThinkingGlassesLeafHelpers"
+import {LOT_D, LOT_W, lotCenter, parentSpotLocal} from "../Scripts/ThinkingGlassesCityLayout"
 
 const BUILDING_NAMES = ["Web", "API", "Tests"]
 
@@ -44,33 +44,30 @@ export class TGReadCityScenario extends Scenario {
     expect(main.getWorkerCount(), "worker count").toBe(3)
     for (let i = 0; i < 3; i++) {
       expect(main.getAgentBuilding(WORKERS[i]), `${WORKERS[i]} building`).toBe(BUILDINGS[i])
-      expect(main.labels.getBuildingLabelText(i), `building label ${i}`).toBe(BUILDING_NAMES[i])
     }
+    // The older three-building replay is mapped onto three districts, each with its name plate.
+    expect(main.getDistrictCount(), "district count").toBe(3)
+    expect(main.labels.getDistrictLabelTexts().join(","), "district name plates").toBe(BUILDING_NAMES.join(","))
+    expect(main.getBuildingCount() >= 8, "at least eight file buildings (" + main.getBuildingCount() + ")").toBe(true)
     const figs = figureObjects()
     expect(figs.length, "Figure_* objects under FiguresRoot").toBe(4)
     expect(figs.filter((f) => f.name === "Figure_" + AGENTS.parent).length, "exactly one parent figure").toBe(1)
 
-    const squareLocal = toCityLocal(findSceneObjectByName("TownSquare").getTransform().getWorldPosition())
+    // A worker stands on the roof of the file it works on, inside its own district's block.
     const workerAtOwnBuilding = (i: number): string => {
       const local = toCityLocal(main.getAgentWorldPosition(WORKERS[i]))
-      const s = SLOT_LAYOUT[i]
-      const front = s.z + s.depth / 2
-      if (Math.abs(local.x - s.x) > 3) return `${WORKERS[i]} x=${local.x.toFixed(2)} not within 3 cm of building x ${s.x}`
-      if (local.z < front || local.z > front + 5) return `${WORKERS[i]} z=${local.z.toFixed(2)} not in front of building (front z ${front})`
-      for (let j = 0; j < 3; j++) {
-        if (j === i) continue
-        const o = SLOT_LAYOUT[j]
-        const dOwn = Math.hypot(local.x - s.x, local.z - s.z)
-        const dOther = Math.hypot(local.x - o.x, local.z - o.z)
-        if (dOther <= dOwn) return `${WORKERS[i]} is closer to building ${j} than to its own`
+      const own = lotCenter(main.getDistrictLot(BUILDINGS[i]))
+      if (Math.abs(local.x - own.x) > LOT_W / 2 + 0.5 || Math.abs(local.z - own.z) > LOT_D / 2 + 2.5) {
+        return `${WORKERS[i]} at ${fmt(local)} is outside its district block at (${own.x.toFixed(2)}, ${own.z.toFixed(2)})`
       }
       return ""
     }
     const placementProblems = (): string => {
       const p = toCityLocal(main.getAgentWorldPosition(AGENTS.parent))
+      const squareLocal = parentSpotLocal()
       const dParent = Math.hypot(p.x - squareLocal.x, p.z - squareLocal.z)
       const issues: string[] = []
-      if (dParent > 1.5) issues.push(`parent ${fmt(p)} is ${dParent.toFixed(2)} cm from TownSquare ${fmt(squareLocal)}`)
+      if (dParent > 1.5) issues.push(`parent ${fmt(p)} is ${dParent.toFixed(2)} cm from the town square spot ${fmt(squareLocal)}`)
       for (let i = 0; i < 3; i++) {
         const w = workerAtOwnBuilding(i)
         if (w) issues.push(w)
@@ -90,7 +87,7 @@ export class TGReadCityScenario extends Scenario {
     const cityRoot = findSceneObjectByName("CityRoot")
     const cityWorld = cityRoot.getTransform().getWorldPosition()
     const cityRot = cityRoot.getTransform().getWorldRotation()
-    const slotWorld = [0, 1, 2].map((i) => buildingSlot(i).getTransform().getWorldPosition())
+    const slotWorld = BUILDINGS.map((id) => districtObject(id).getTransform().getWorldPosition())
     const figureWorld = [AGENTS.parent, ...WORKERS].map((id) => figureObject(id).getTransform().getWorldPosition())
 
     const pin = new CameraPin(this, main.camera)
@@ -111,13 +108,14 @@ export class TGReadCityScenario extends Scenario {
         expect(cw.distance(cityWorld) < 0.05, `CityRoot moved to ${fmt(cw)} when standing at ${fmt(p)}`).toBe(true)
         expect(quat.angleBetween(cityRoot.getTransform().getWorldRotation(), cityRot) < 0.001, "CityRoot rotated").toBe(true)
         for (let i = 0; i < 3; i++) {
-          const sw = buildingSlot(i).getTransform().getWorldPosition()
-          expect(sw.distance(slotWorld[i]) < 0.05, `BuildingSlot${i} moved when standing at ${fmt(p)}`).toBe(true)
+          const sw = districtObject(BUILDINGS[i]).getTransform().getWorldPosition()
+          expect(sw.distance(slotWorld[i]) < 0.05, `District_${BUILDINGS[i]} moved when standing at ${fmt(p)}`).toBe(true)
         }
         const ids = [AGENTS.parent, ...WORKERS]
         for (let i = 0; i < ids.length; i++) {
           const fw = figureObject(ids[i]).getTransform().getWorldPosition()
-          expect(fw.distance(figureWorld[i]) < 0.5, `Figure_${ids[i]} moved ${fmt(figureWorld[i])} -> ${fmt(fw)} at ${fmt(p)}`).toBe(true)
+          // The parent stays put; a worker may walk to another roof inside its own block as the replay goes on.
+          expect(fw.distance(figureWorld[i]) < (i === 0 ? 0.5 : LOT_W), `Figure_${ids[i]} moved ${fmt(figureWorld[i])} -> ${fmt(fw)} at ${fmt(p)}`).toBe(true)
         }
       }
     } finally {
@@ -125,27 +123,32 @@ export class TGReadCityScenario extends Scenario {
     }
     await sleep(300)
 
-    // --- Pinch the API roof: open + waitlist file highlighted ----------------------------
-    const apiSlot = buildingSlot(1)
-    const marker = findChild(apiSlot, "RoofOpenMarker")
+    // --- Pinch the API district: open + waitlist file highlighted ----------------------------
+    const marker = findChild(districtObject("api"), "FocusMarker")
     const tagRoot = findSceneObjectByName("InteriorTagRoot")
-    expect(main.isRoofOpen("api"), "API roof starts closed").toBe(false)
+    expect(main.isDistrictOpen("api"), "API district starts closed").toBe(false)
 
-    await interactor.pinch("Roof", "BuildingSlot1")
-    await waitUntil(() => main.isRoofOpen("api"), 2000, () => "API roof did not open")
+    await interactor.pinch("Pick", "District_api")
+    await waitUntil(() => main.isDistrictOpen("api"), 2000, () => "API district did not open")
     await sleep(300)
-    expect(marker.enabled, "RoofOpenMarker enabled").toBe(true)
+    expect(marker.enabled, "FocusMarker enabled").toBe(true)
+    expect(findSceneObjectByName("FocusRoot").enabled, "enlarged neighbourhood shown").toBe(true)
+    // Every file of the district is its own selectable building in the neighbourhood.
+    await interactor.pinch("FocusFile_0", "FocusRoot")
+    await sleep(200)
+    expect(main.getSelectedFile() !== "", "a file building can be selected").toBe(true)
+    expect(main.isDistrictOpen("api"), "selecting a file keeps the district open").toBe(true)
     expect(main.labels.isInteriorTagVisible(), "interior tag visible").toBe(true)
     expect(tagRoot.enabled, "InteriorTagRoot enabled").toBe(true)
     expect(main.labels.getInteriorTagActiveFile(), "highlighted file in tag").toBe(WAITLIST_FILE)
     expect(main.getHighlightedFile("api"), "highlighted file in state").toBe(WAITLIST_FILE)
-    expect(main.isRoofOpen("web") || main.isRoofOpen("tests"), "other roofs closed").toBe(false)
+    expect(main.isDistrictOpen("web") || main.isDistrictOpen("tests"), "other districts closed").toBe(false)
 
     // --- Pinch it again: closed, tag hidden ----------------------------------------------
-    await interactor.pinch("Roof", "BuildingSlot1")
-    await waitUntil(() => !main.isRoofOpen("api"), 2000, () => "API roof did not close")
+    await interactor.pinch("Pick", "District_api")
+    await waitUntil(() => !main.isDistrictOpen("api"), 2000, () => "API district did not close")
     await sleep(300)
-    expect(marker.enabled, "RoofOpenMarker disabled").toBe(false)
+    expect(marker.enabled, "FocusMarker disabled").toBe(false)
     expect(main.labels.isInteriorTagVisible(), "interior tag hidden").toBe(false)
     expect(tagRoot.enabled, "InteriorTagRoot disabled").toBe(false)
     print("[TG-LEAF] c1 done")

@@ -1,42 +1,56 @@
 /**
  * ThinkingGlassesCityController - the passive scene view of ThinkingGlassesCityState.
  *
- * Owns: the three BuildingViews (one per building slot), one FigureView per agent
- * under FiguresRoot, standing-spot assignment, pushing files / highlight / roof
- * state into the buildings, and reporting roof pinches upward.
+ * Owns: the code-built ground (streets, town square, parks), one DistrictView
+ * per district in state, the enlarged neighbourhood (FocusView) of the open
+ * district, one FigureView per agent under FiguresRoot, and where each figure
+ * stands: the parent in the square, a worker on the roof of the file it works
+ * on, otherwise on the street in front of its district.
  *
  * Expects: to be constructed by ThinkingGlassesMain inside its OnStartEvent handler
- * with valid CityRefs (cityRoot, three building slot objects, figuresRoot at
- * CityRoot's origin with unit scale, a vertex-colour material) and the CityState.
- * Main calls sync(effects) after every state change and update(dt) every frame.
+ * with valid CityRefs (cityRoot, figuresRoot at CityRoot's origin with unit
+ * scale, a vertex-colour material) and the CityState. Main calls sync(effects)
+ * after every state change and update(dt) every frame.
  *
  * Must not: hold domain state (everything is re-read from CityState), mutate
  * CityState, create text, or decide what a pinch means (it only reports it).
  */
 
-import { ThinkingGlassesCityState, CityEffect, AgentState, BuildingState } from "./ThinkingGlassesCityState";
-import { ThinkingGlassesBuildingView } from "./ThinkingGlassesBuildingView";
+import { ThinkingGlassesCityState, CityEffect, AgentState, DistrictState, FileState } from "./ThinkingGlassesCityState";
+import { ThinkingGlassesDistrictView } from "./ThinkingGlassesDistrictView";
+import { ThinkingGlassesFocusView } from "./ThinkingGlassesFocusView";
 import { ThinkingGlassesFigureView } from "./ThinkingGlassesFigureView";
-import { SlotAllocator, SQUARE_SLOT, parentSpotLocal } from "./ThinkingGlassesCityLayout";
+import {
+  LOT_COUNT, LOT_D, PAD_TOP, SlotAllocator, SQUARE_SLOT, buildingShape, lotCenter, parentSpotLocal, plotRect,
+} from "./ThinkingGlassesCityLayout";
+import { MeshPart, makeChild } from "./Meshes/MeshKit";
+import { buildGround } from "./Meshes/CityBuilder";
+import { RuntimeNames, SceneNames } from "./ThinkingGlassesSceneContracts";
 
 export interface CityRefs {
   cityRoot: SceneObject;
-  buildingSlots: SceneObject[]; // length 3
   figuresRoot: SceneObject;
   material: Material;
 }
 
-const SLOT_COUNT = 3;
 const UNKNOWN_BUBBLE_HEIGHT_CM = 5.5;
 const LOG = "[ThinkingGlassesCityController] ";
 
 export class ThinkingGlassesCityController {
-  /** Called with the building id shown in the pinched slot; never for an empty slot. */
-  onRoofPinched: ((buildingId: string) => void) | null = null;
+  /** A district block was pinched at overview scale. */
+  onDistrictPinched: ((districtId: string) => void) | null = null;
+  /** A file building was pinched / hovered in the open neighbourhood. */
+  onFilePinched: ((districtId: string, path: string) => void) | null = null;
+  onFileHover: ((districtId: string, path: string, hovered: boolean) => void) | null = null;
 
   private refs: CityRefs;
   private state: ThinkingGlassesCityState;
-  private buildingViews: (ThinkingGlassesBuildingView | null)[] = [];
+  private districtsRoot: SceneObject;
+  private groundObject: SceneObject | null = null;
+  private groundKey: string = "";
+  private views: { [districtId: string]: ThinkingGlassesDistrictView } = {};
+  private focus: ThinkingGlassesFocusView;
+  private selectedPath: string = "";
   private figures: { [agentId: string]: ThinkingGlassesFigureView } = {};
   private figureOrder: string[] = [];
   private allocator: SlotAllocator = new SlotAllocator();
@@ -45,18 +59,21 @@ export class ThinkingGlassesCityController {
     this.refs = refs;
     this.state = state;
 
-    for (let i = 0; i < SLOT_COUNT; i++) {
-      const slotObject = refs.buildingSlots ? refs.buildingSlots[i] : null;
-      if (!slotObject || isNull(slotObject)) {
-        print(LOG + "building slot " + i + " is missing; that building will not be shown");
-        this.buildingViews.push(null);
-        continue;
-      }
-      const view = new ThinkingGlassesBuildingView(slotObject, i, refs.material);
-      const slotIndex = i;
-      view.onRoofPinched = () => this.handleRoofPinched(slotIndex);
-      this.buildingViews.push(view);
-    }
+    // The generated slab carries a printed three-plot layout; the city now
+    // draws its own ground, so the slab is switched off (it stays in the scene).
+    this.hideAuthored(SceneNames.cityBase);
+    for (let i = 0; i < 3; i++) this.hideAuthored(SceneNames.buildingSlotPrefix + i);
+
+    this.districtsRoot = makeChild(refs.cityRoot, RuntimeNames.districtsRoot);
+    this.focus = new ThinkingGlassesFocusView(refs.cityRoot, refs.material);
+    this.focus.onFilePinched = (path) => {
+      const id = this.state.getOpenDistrictId();
+      if (id && this.onFilePinched) this.onFilePinched(id, path);
+    };
+    this.focus.onFileHover = (path, hovered) => {
+      const id = this.state.getOpenDistrictId();
+      if (id && this.onFileHover) this.onFileHover(id, path, hovered);
+    };
 
     this.syncAll();
   }
@@ -77,18 +94,20 @@ export class ThinkingGlassesCityController {
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       switch (e.kind) {
-        case "buildingsChanged":
-          this.syncBuildings();
+        case "districtsChanged":
+          this.syncDistricts();
           break;
-        case "buildingFiles":
-          this.syncBuildingSlot(this.state.getBuildingSlot(e.buildingId));
+        case "districtFiles":
+          this.syncDistrict(e.districtId, true);
+          this.restandAgents(e.districtId);
+          break;
+        case "districtHighlight":
+          this.syncDistrict(e.districtId, true);
           break;
         case "agentSpawned":
           this.syncAgent(e.agentId, true);
           break;
         case "agentMoved":
-          this.syncAgent(e.agentId, false);
-          break;
         case "agentChanged":
           this.syncAgent(e.agentId, false);
           break;
@@ -98,26 +117,20 @@ export class ThinkingGlassesCityController {
     }
 
     this.removeStaleFigures();
-    this.syncRoofs();
+    this.syncFocus();
   }
 
   syncAll(): void {
     this.removeStaleFigures();
-    this.syncBuildings();
-
+    this.syncDistricts();
     const agents = this.state.getAgents();
-    for (let i = 0; i < agents.length; i++) {
-      this.syncAgent(agents[i].agentId, false);
-    }
-
-    this.syncRoofs();
+    for (let i = 0; i < agents.length; i++) this.syncAgent(agents[i].agentId, false);
+    this.syncFocus();
   }
 
   update(dt: number): void {
-    for (let i = 0; i < this.buildingViews.length; i++) {
-      const view = this.buildingViews[i];
-      if (view) view.update(dt);
-    }
+    for (const id in this.views) this.views[id].update(dt);
+    this.focus.update(dt);
     for (let i = 0; i < this.figureOrder.length; i++) {
       const figure = this.figures[this.figureOrder[i]];
       if (figure) figure.update(dt);
@@ -149,15 +162,49 @@ export class ThinkingGlassesCityController {
     return this.localToWorld(new vec3(spot.x, spot.y + UNKNOWN_BUBBLE_HEIGHT_CM, spot.z));
   }
 
-  getBuildingView(slot: number): ThinkingGlassesBuildingView | null {
-    if (slot < 0 || slot >= this.buildingViews.length) return null;
-    return this.buildingViews[slot];
+  isDistrictOpen(districtId: string): boolean {
+    const view = districtId ? this.views[districtId] : null;
+    return !!view && view.isOpen();
   }
 
-  isRoofOpen(buildingId: string): boolean {
-    if (!buildingId) return false;
-    const view = this.getBuildingView(this.state.getBuildingSlot(buildingId));
-    return view ? view.isRoofOpen() : false;
+  getDistrictViewCount(): number {
+    let n = 0;
+    for (const id in this.views) n++;
+    return n;
+  }
+
+  /** The file selected in the open neighbourhood, "" when none. */
+  getSelectedPath(): string {
+    return this.selectedPath;
+  }
+
+  setSelectedPath(path: string): void {
+    if (this.selectedPath === path) return;
+    this.selectedPath = path;
+    this.syncFocus();
+  }
+
+  /** City-local roof centre of a file's building at overview scale, or null. */
+  getFileRoofLocal(districtId: string, path: string): vec3 | null {
+    const d = this.state.getDistrict(districtId);
+    const f = d ? this.findFile(d, path) : null;
+    if (!d || !f) return null;
+    const rect = plotRect(d.side, f.plot);
+    const shape = buildingShape(f.path, f.tier, rect);
+    const c = lotCenter(d.lot);
+    return new vec3(c.x + rect.x, PAD_TOP + shape.roofY + 0.06, c.z + rect.z);
+  }
+
+  /** City-local point above a district's skyline where its name plate floats. */
+  getDistrictLabelLocal(districtId: string): vec3 | null {
+    const d = this.state.getDistrict(districtId);
+    const view = this.views[districtId];
+    if (!d || !view) return null;
+    const c = lotCenter(d.lot);
+    // Plates of the rows further back float higher: a hand ray is flatter than the
+    // line of sight, and must clear the blocks in front to reach them.
+    const lift = c.z < -LOT_D / 2 ? 2.6 : c.z < LOT_D / 2 ? 1.3 : 0;
+    return new vec3(c.x, PAD_TOP + view.getTallest() + 1.5 + lift, c.z + LOT_D / 2 - 1.2);
   }
 
   localToWorld(cityLocal: vec3): vec3 {
@@ -165,50 +212,85 @@ export class ThinkingGlassesCityController {
     return this.refs.cityRoot.getTransform().getWorldTransform().multiplyPoint(cityLocal);
   }
 
-  // ---------------------------------------------------------------- buildings
+  // ---------------------------------------------------------------- districts
 
-  private handleRoofPinched(slot: number): void {
-    const building = this.buildingAtSlot(slot);
-    if (!building) return;
-    if (this.onRoofPinched) this.onRoofPinched(building.id);
+  private hideAuthored(name: string): void {
+    const root = this.refs.cityRoot;
+    for (let i = 0; i < root.getChildrenCount(); i++) {
+      const child = root.getChild(i);
+      if (child.name === name) child.enabled = false;
+    }
   }
 
-  private buildingAtSlot(slot: number): BuildingState | null {
-    if (slot < 0) return null;
-    const buildings = this.state.getBuildings();
-    if (slot >= buildings.length) return null;
-    const building = buildings[slot];
-    return building ? building : null;
+  private findFile(d: DistrictState, path: string): FileState | null {
+    for (let i = 0; i < d.files.length; i++) if (d.files[i].path === path) return d.files[i];
+    return null;
   }
 
-  private syncBuildings(): void {
-    for (let i = 0; i < this.buildingViews.length; i++) this.syncBuildingSlot(i);
+  private syncDistricts(): void {
+    const districts = this.state.getDistricts();
+    const wanted: { [id: string]: boolean } = {};
+    for (let i = 0; i < districts.length; i++) wanted[districts[i].id] = true;
+    for (const id in this.views) {
+      if (!wanted[id] || this.views[id].lot !== this.state.getDistrictLot(id)) {
+        this.views[id].destroy();
+        delete this.views[id];
+      }
+    }
+    for (let i = 0; i < districts.length; i++) this.syncDistrict(districts[i].id, false);
+    this.syncGround();
   }
 
-  private syncBuildingSlot(slot: number): void {
-    const view = this.getBuildingView(slot);
-    if (!view) return;
-    const building = this.buildingAtSlot(slot);
-    if (!building) {
-      // A slot with no building keeps an empty, closed building.
-      view.setFiles([]);
-      view.setHighlightedFile(null);
+  private syncDistrict(districtId: string, pulse: boolean): void {
+    const d = this.state.getDistrict(districtId);
+    if (!d) return;
+    const existing = this.views[d.id];
+    if (existing) {
+      existing.setDistrict(d, pulse);
       return;
     }
-    view.setFiles(building.files ? building.files.slice() : []);
-    view.setHighlightedFile(this.state.getHighlightedFile(building.id) || null);
+    const view = new ThinkingGlassesDistrictView(this.districtsRoot, d, this.refs.material);
+    const id = d.id;
+    view.onPinched = () => {
+      if (this.onDistrictPinched) this.onDistrictPinched(id);
+    };
+    this.views[id] = view;
   }
 
-  /** Roof of slot i is open iff state says its building id is the open roof. */
-  private syncRoofs(): void {
-    const openId = this.state.getOpenRoofBuildingId();
-    for (let i = 0; i < this.buildingViews.length; i++) {
-      const view = this.buildingViews[i];
-      if (!view) continue;
-      const building = this.buildingAtSlot(i);
-      const shouldOpen = !!building && openId !== "" && building.id === openId;
-      if (view.isRoofOpen() !== shouldOpen) view.setRoofOpen(shouldOpen);
+  /** Paving, streets, square, and a park on every lot without a district. */
+  private syncGround(): void {
+    const occupied: boolean[] = [];
+    for (let lot = 0; lot < LOT_COUNT; lot++) occupied.push(false);
+    const districts = this.state.getDistricts();
+    for (let i = 0; i < districts.length; i++) occupied[districts[i].lot] = true;
+    const key = occupied.join(",");
+    if (key === this.groundKey && this.groundObject && !isNull(this.groundObject)) return;
+    this.groundKey = key;
+    if (this.groundObject && !isNull(this.groundObject)) this.groundObject.destroy();
+    this.groundObject = makeChild(this.refs.cityRoot, RuntimeNames.ground);
+    const part = new MeshPart();
+    buildGround(part, occupied);
+    part.attachTo(this.groundObject, this.refs.material);
+  }
+
+  /** The neighbourhood is shown iff state says a district is the open detail. */
+  private syncFocus(): void {
+    const openId = this.state.getOpenDistrictId();
+    for (const id in this.views) {
+      const open = id === openId;
+      if (this.views[id].isOpen() !== open) this.views[id].setOpen(open);
     }
+    const d = openId ? this.state.getDistrict(openId) : null;
+    if (!d) {
+      this.selectedPath = "";
+      if (this.focus.isOpen()) this.focus.hide();
+      return;
+    }
+    if (this.focus.isOpen() && this.focus.getDistrictId() !== d.id) {
+      this.selectedPath = "";
+      this.focus.hide();
+    }
+    this.focus.show(d, this.selectedPath);
   }
 
   // ---------------------------------------------------------------- figures
@@ -227,8 +309,22 @@ export class ThinkingGlassesCityController {
       this.allocator.release(agent.agentId);
       return parentSpotLocal();
     }
-    const slot = this.state.getBuildingSlot(agent.building);
-    return this.allocator.assign(agent.agentId, slot >= 0 ? slot : SQUARE_SLOT);
+    // On the roof of the file it works on: visible over the skyline from the seat.
+    const roof = agent.path ? this.getFileRoofLocal(agent.building, agent.path) : null;
+    if (roof) {
+      this.allocator.release(agent.agentId);
+      return roof;
+    }
+    const lot = this.state.getDistrictLot(agent.building);
+    return this.allocator.assign(agent.agentId, lot >= 0 ? lot : SQUARE_SLOT);
+  }
+
+  /** A district's buildings changed: anyone standing on one of its roofs follows the roof. */
+  private restandAgents(districtId: string): void {
+    const agents = this.state.getAgents();
+    for (let i = 0; i < agents.length; i++) {
+      if (agents[i].building === districtId) this.syncAgent(agents[i].agentId, false);
+    }
   }
 
   /** Creates the figure if needed (snapped to its spot) and pushes the agent's whole view state. */

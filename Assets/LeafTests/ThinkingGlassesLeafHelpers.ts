@@ -27,13 +27,6 @@ export const QUESTION =
 export const ANSWER_CONFIRM = "Ask them to confirm"
 export const WAITLIST_FILE = "waitlist.service.ts"
 
-/** City-local building footprints (ThinkingGlassesCityLayout.BUILDING_SLOTS): x, z, depth. */
-export const SLOT_LAYOUT = [
-  {x: -11.5, z: -6.5, depth: 7},
-  {x: 0, z: -8.5, depth: 7},
-  {x: 11.5, z: -6.5, depth: 7},
-]
-export const TOWN_SQUARE_LOCAL = new vec3(0, 0, 7)
 /** The design's seated eye position (world origin, facing -Z toward the desk). */
 export const EYE_WORLD = new vec3(0, 0, 0)
 
@@ -73,8 +66,9 @@ export function bubbleObject(agentId: string): SceneObject | null {
   return findChild(findSceneObjectByName("BubblesRoot"), "Bubble_" + agentId)
 }
 
-export function buildingSlot(i: number): SceneObject {
-  return findSceneObjectByName("BuildingSlot" + i)
+/** The runtime-built block of one district (District_<id> under DistrictsRoot). */
+export function districtObject(id: string): SceneObject | null {
+  return findChild(findSceneObjectByName("DistrictsRoot"), "District_" + id)
 }
 
 /** World -> CityRoot-local (cm). */

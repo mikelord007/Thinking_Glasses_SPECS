@@ -19,6 +19,7 @@ import {
   FeedStatus,
   SessionFeed,
   SQUARE,
+  districtsFromBuildings,
 } from "./ThinkingGlassesProtocol";
 import { Replay } from "./ThinkingGlassesSceneContracts";
 
@@ -161,11 +162,14 @@ export class ThinkingGlassesReplayFeed implements SessionFeed {
         provider: "replay",
         sessionId: this.sessionId,
         task: Replay.task,
-        buildings: [
+        repo: "event-booking",
+        // The scenario keeps its original three-building shape; the same
+        // mapping that serves any v1 feed turns it into districts.
+        districts: districtsFromBuildings([
           { id: Replay.buildingWeb, name: "Web", files: [FILE_JOIN_BUTTON, FILE_EVENT_PAGE, FILE_API_CLIENT] },
           { id: Replay.buildingApi, name: "API", files: [Replay.waitlistFile, FILE_WAITLIST_ROUTES, FILE_BOOKINGS_SERVICE] },
           { id: Replay.buildingTests, name: "Tests", files: [FILE_WAITLIST_SPEC, FILE_BOOKINGS_SPEC] },
-        ],
+        ]),
       });
     });
 

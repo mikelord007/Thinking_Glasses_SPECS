@@ -11,6 +11,7 @@
 // is skipped (fail closed per surface).
 
 import {CanvasController} from "UIKit.lspkg/Scripts/Utility/CanvasController"
+import {Interactable} from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable"
 import {
   FlexAlign,
   FlexJustify,
@@ -50,6 +51,15 @@ const TAG_ROW_H = 1.0
 const TAG_ROW_COUNT = 4
 // 2*0.5 + 1.3 + 4*1.0 + 4*0.12 = 6.78 cm <= 7 cm plate.
 
+// District name plates float above each block's skyline (created at runtime, pooled).
+const DISTRICT_W = 6.4
+const DISTRICT_H = 1.3
+const DISTRICT_RADIUS = 0.45
+const DISTRICT_ROLE: TextRole = "Subheadline" // 41 * 90/110 = 33.5 -> em ~0.76 cm
+const DISTRICT_DIST = 90
+const DISTRICT_MAX_CHARS = 14
+const DISTRICT_FILL = new vec4(0.07, 0.19, 0.4, 0.78)
+
 const STANDIN_W = 22
 const STANDIN_H = 2.5
 const STANDIN_RADIUS = 0.6
@@ -69,7 +79,6 @@ const LABEL_MAX_CHARS = 12 // fits 6 cm at em ~0.93; longer names end in "..."
 const FILE_MAX_CHARS = 26 // longer file names are cut from the LEFT so the name end stays visible
 const TAG_TITLE_MAX_CHARS = 30
 const EDITING_PREFIX = "editing: "
-const DEFAULT_LABELS = ["Web", "API", "Tests"]
 const DEFAULT_STANDIN_TEXT = "Stand-in: virtual desk and laptop"
 const LOG = "[ThinkingGlassesLabelsUI]"
 
@@ -100,13 +109,21 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
 
   // ─── State (source of truth; getters read these, never the widgets) ───────
   private built: boolean = false
-  private labelNames: string[] = [DEFAULT_LABELS[0], DEFAULT_LABELS[1], DEFAULT_LABELS[2]]
+  // The three authored facade plates are legacy: districts carry floating plates now.
+  private labelNames: string[] = ["", "", ""]
 
   private tagVisible: boolean = false
   private tagSlot: number = -1
   private tagModule: string = ""
   private tagFiles: string[] = []
   private tagActiveFile: string = ""
+
+  private tagCustomRows: {text: string; accent: boolean}[] | null = null
+  private districtItems: {id: string; name: string; world: vec3}[] = []
+  private districtLookAt: vec3 = vec3.zero()
+  private districtPool: {root: SceneObject; text: Text; id: string}[] = []
+  /** A district's name plate was pinched: it floats above the skyline, so it is never hidden behind a nearer block. */
+  public onDistrictLabelPinched: ((districtId: string) => void) | null = null
 
   private tagPoseSet: boolean = false
   private tagCenter: vec3 = vec3.zero()
@@ -148,8 +165,37 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     }
     this.tagFiles = files
     this.tagActiveFile = data.activeFile ? String(data.activeFile) : ""
+    this.tagCustomRows = null
     this.tagVisible = true
     this.render()
+  }
+
+  /** The same tag surface with free rows (up to four): the open district and the file pointed at. */
+  public showFileTag(data: {title: string; rows: {text: string; accent: boolean}[]; activeFile: string}): void {
+    if (!data) return
+    this.tagModule = data.title ? String(data.title) : ""
+    this.tagCustomRows = data.rows ? data.rows.slice(0, TAG_ROW_COUNT) : []
+    this.tagActiveFile = data.activeFile ? String(data.activeFile) : ""
+    this.tagFiles = []
+    this.tagVisible = true
+    this.render()
+  }
+
+  /**
+   * One name plate per item at its world position, turned to face lookAtWorld.
+   * Plates are pooled; items beyond the list are hidden. Safe before build.
+   */
+  public setDistrictLabels(items: {id: string; name: string; world: vec3}[], lookAtWorld: vec3): void {
+    this.districtItems = items ? items.slice(0) : []
+    if (lookAtWorld) this.districtLookAt = new vec3(lookAtWorld.x, lookAtWorld.y, lookAtWorld.z)
+    this.renderDistrictLabels()
+  }
+
+  /** Test getter: the names currently shown on district plates. */
+  public getDistrictLabelTexts(): string[] {
+    const out: string[] = []
+    for (let i = 0; i < this.districtItems.length; i++) out.push(this.districtItems[i].name)
+    return out
   }
 
   /** Root world position = centerWorld; front (+Z) faces lookAtWorld, yaw only. Safe while hidden / before build. */
@@ -201,6 +247,50 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     this.built = true
     this.applyTagPose()
     this.render()
+    this.renderDistrictLabels()
+  }
+
+  private renderDistrictLabels(): void {
+    if (!this.built) return
+    while (this.districtPool.length < this.districtItems.length) {
+      const root = global.scene.createSceneObject("DistrictLabel" + this.districtPool.length)
+      root.layer = this.getSceneObject().layer
+      this.canvases.push(this.ensureCanvas(root, DISTRICT_W, DISTRICT_H))
+      this.makePlate(root, DISTRICT_W, DISTRICT_H, DISTRICT_RADIUS, DISTRICT_FILL, PLATE_BORDER)
+      const content = contentHost(root)
+      const col = flexColumn(content, DISTRICT_W, DISTRICT_H, {justify: FlexJustify.Center, align: FlexAlign.Center})
+      const t = dynamicText(col, "", DISTRICT_ROLE, DISTRICT_W, DISTRICT_H, TEXT_PRIMARY)
+      applyTextRole(t, DISTRICT_ROLE, DISTRICT_DIST)
+      // The plate is a pinch target too (a little taller than it looks).
+      const slot = {root: root, text: t, id: ""}
+      const collider = root.createComponent("Physics.ColliderComponent") as ColliderComponent
+      const box = Shape.createBoxShape()
+      box.size = new vec3(DISTRICT_W, DISTRICT_H + 0.7, 0.5)
+      collider.shape = box
+      const interactable = root.createComponent(Interactable.getTypeName()) as Interactable
+      interactable.onTriggerEnd.add(() => {
+        if (slot.id && this.onDistrictLabelPinched) this.onDistrictLabelPinched(slot.id)
+      })
+      this.districtPool.push(slot)
+    }
+    for (let i = 0; i < this.districtPool.length; i++) {
+      const slot = this.districtPool[i]
+      if (isNull(slot.root)) continue
+      const item = i < this.districtItems.length ? this.districtItems[i] : null
+      if (!item) {
+        slot.id = ""
+        if (slot.root.enabled) slot.root.enabled = false
+        continue
+      }
+      slot.id = item.id
+      slot.text.text = item.name.indexOf("/") >= 0 ? this.truncateLeft(item.name, DISTRICT_MAX_CHARS) : this.truncateRight(item.name, DISTRICT_MAX_CHARS)
+      const tr = slot.root.getTransform()
+      tr.setWorldPosition(item.world)
+      // Face the viewer fully (pitch too): seen from a seat the plates are looked down on.
+      const dir = this.districtLookAt.sub(item.world)
+      if (dir.length > 0.0001) tr.setWorldRotation(quat.lookAt(dir.normalize(), vec3.up()))
+      if (!slot.root.enabled) slot.root.enabled = true
+    }
   }
 
   private buildBuildingLabel(slot: number, root: SceneObject): void {
@@ -300,9 +390,13 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     if (this.tagRoot) {
       if (this.tagTitle) this.tagTitle.text = this.truncateRight(this.tagModule, TAG_TITLE_MAX_CHARS)
       const rows = this.computeTagRows()
+      const custom = this.tagCustomRows
       for (let i = 0; i < this.tagRows.length; i++) {
         const t = this.tagRows[i]
-        if (i < rows.length) {
+        if (custom) {
+          t.text = i < custom.length ? this.truncateLeft(custom[i].text, FILE_MAX_CHARS + 9) : ""
+          t.textFill.color = i < custom.length && custom[i].accent ? ACCENT_AMBER : TEXT_SECONDARY
+        } else if (i < rows.length) {
           const file = this.truncateLeft(rows[i].file, FILE_MAX_CHARS)
           t.text = rows[i].active ? EDITING_PREFIX + file : file
           t.textFill.color = rows[i].active ? ACCENT_AMBER : TEXT_SECONDARY
