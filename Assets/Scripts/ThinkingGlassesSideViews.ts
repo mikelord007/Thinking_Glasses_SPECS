@@ -89,7 +89,7 @@ export class ThinkingGlassesSideViews {
   private effects: ThinkingGlassesEffects;
   private settingsCard: ThinkingGlassesInfoCard;
   private settingsOpen: boolean = false;
-  private settings: Settings = { sound: "all", reducedEffects: false, theme: "classic", size: "compact" };
+  private settings: Settings = { sound: "all", reducedEffects: false, theme: "christmas", size: "compact" }; // Christmas unless a stored choice says otherwise
   private opLog: string[] = [];
 
   private remoteMedia: RemoteMediaModule = require("LensStudio:RemoteMediaModule");

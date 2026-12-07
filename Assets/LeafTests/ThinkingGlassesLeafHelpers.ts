@@ -145,6 +145,11 @@ export async function waitForMainStarted(main: ThinkingGlassesMain): Promise<voi
     main.setCitySizeSetting("compact")
     await sleep(300)
   }
+  // Christmas is the Lens's default theme; checks assume Classic unless they switch themselves.
+  if (main.getThemeId() !== "classic") {
+    main.getViews().applySettings({theme: "classic"})
+    await sleep(300)
+  }
 }
 
 /** Menu entry object names (MenuWeb, MenuShowAgent, ...) by view. */
