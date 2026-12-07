@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "simulate": "node server.js --simulate",
-    "test": "node --test test/city.test.js test/codex.test.js test/inventory.test.js test/preview.test.js test/gitgraph.test.js test/architecture.test.js test/archmodel.test.js test/ops.test.js test/artifact.test.js test/models.test.js test/capture.test.js test/mcp.test.js test/delivery.test.js"
+    "test": "node --test test/city.test.js test/codex.test.js test/inventory.test.js test/preview.test.js test/gitgraph.test.js test/architecture.test.js test/archmodel.test.js test/ops.test.js test/artifact.test.js test/models.test.js test/capture.test.js test/mcp.test.js test/delivery.test.js test/setup.test.js"
   },
   "dependencies": {
     "playwright-core": "^1.65.2",
