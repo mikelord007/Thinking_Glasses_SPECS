@@ -100,6 +100,35 @@ limits are in [PROTOCOL.md](PROTOCOL.md#context-from-the-room-optional-fields-of
   measurements." A handoff (no agent, or an idle Claude) says the pictures were not
   passed on.
 
+## The agent's own tools (MCP)
+
+The bridge is also an MCP server, on the same port: `http://127.0.0.1:8787/mcp`
+(Streamable HTTP, loopback only). Register it once in the session's project:
+
+```
+claude mcp add --transport http thinking-glasses http://127.0.0.1:8787/mcp
+codex mcp add thinking-glasses --url http://127.0.0.1:8787/mcp
+```
+
+(for Codex that writes `[mcp_servers.thinking-glasses]` / `url = "http://127.0.0.1:8787/mcp"`
+to `~/.codex/config.toml`). With it the agent can:
+
+| Tool | What it does |
+|------|--------------|
+| `show_web({url, width?, height?, selector?, waitMs?})` | Makes this page the web output on the glasses: same capture as below (loopback http(s) only), pushes `preview_update`, and returns the status, the measured background colour and the screenshot as an image. Taken again after later edits. |
+| `show_model({path})` | Makes this `.glb` (or self-contained `.gltf`) the 3D output: same checks as below (inside the project, 25 MB), pushes `model_update`, returns the version or the plain reason it cannot be shown. |
+| `clear_output({kind: "web" \| "model"})` | Forgets what `show_web` / `show_model` set; the `.thinking-glasses.json` choice applies again, if there is one. |
+| `get_room_context({id?})` | The newest capture the wearer sent (or the one with `id`): their words, the measurements labelled as on Context from the room, and the frame and crop as images. "Nothing has been sent from the glasses yet." when there is none. |
+| `list_room_contexts()` | The captures sent this run, newest first (the bridge keeps 5 in memory). |
+
+What `show_web` / `show_model` set lasts until `clear_output` or until another session
+attaches; the config file keeps working as before and is what applies when nothing was
+declared. `preview_update` and `model_update` carry an optional `declaredBy`
+(`"agent"`, `"config"` or `""`) that the Lens does not need. A capture is kept for
+`get_room_context` whatever became of its instruction, so a session that was idle when it
+arrived can still fetch it. Instructions themselves still arrive through the hooks: an MCP
+server cannot start a turn.
+
 ## The project's own web page
 
 Put this in the project the agent works on, as `.thinking-glasses.json`:
@@ -254,6 +283,7 @@ a pumpkin, lanterns). Switching theme keeps every agent, question and card in pl
 | Colour picture | In Lens Studio's Preview: a labelled sample room. On the glasses: one frozen camera frame; only the sampled colour leaves it (not yet tried on glasses). |
 | Naming the object | The text field's dictation on the glasses; in Preview, typed. |
 | Room context with an instruction | The pictures and numbers the Lens sends, passed to the agent unchanged and labelled by `source` (glasses or simulator); the agent opens the real JPEG files. Verified end to end with a generated test picture (not a camera frame): a headless Claude Code session opened the saved files with Read, and Codex 0.174.0 received them as image inputs; both named the colours. Not yet tried with pictures from the glasses. |
+| Agent tools (MCP) | Real: the agent's call captures its real page and copies its real model file, exactly as the config route does; `get_room_context` returns the pictures and numbers the Lens sent, unchanged. Verified with a headless Claude Code session (see the bridge report); not yet with Codex. |
 
 ### Checks
 

@@ -18,6 +18,8 @@
 // Lens transport:   ws://127.0.0.1:<port>/        (primary)
 //                   GET /poll?since=<seq>, POST /answer   (HTTP fallback)
 // Provider inputs:  POST /hook/claude             (Claude Code http hooks)
+// Agent tools:      POST /mcp                     (MCP Streamable HTTP: show_web, show_model, clear_output,
+//                                                 get_room_context, list_room_contexts)
 // Debugging:        GET /health, GET /city        (current session_start snapshot)
 const http = require("http");
 const fs = require("fs");
@@ -31,6 +33,8 @@ const { Inventory } = require("./lib/inventory");
 const { watchRepo } = require("./lib/files");
 const { RepoViews } = require("./lib/views");
 const { checkCapture } = require("./lib/capture");
+const { RoomContexts } = require("./lib/rooms");
+const { McpServer } = require("./lib/mcp");
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -76,7 +80,11 @@ function emit(event) {
   if (views) views.observe(stamped);
 }
 
-const instructionStatus = (id, state, text, detail) => emit({ type: "instruction_status", id, state, text, detail });
+const rooms = new RoomContexts();
+const instructionStatus = (id, state, text, detail) => {
+  rooms.status(id, state, detail);
+  emit({ type: "instruction_status", id, state, text, detail });
+};
 let views = null;
 let codex = null;
 const city = new City(emit, log);
@@ -88,6 +96,7 @@ const claude = new ClaudeAdapter(city, log, {
 views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), modelDir: path.join(logDir, "model"), districts: () => city.districts });
 city.onReset = ({ root }) => views.attach(root, { previewUrl: opt("--preview-url", null) });
 city.onEdited = () => views.edited();
+const mcp = new McpServer({ views, rooms, log });
 
 /**
  * A fresh instruction confirmed in the Lens goes to whichever provider owns the session.
@@ -101,6 +110,7 @@ function instruct(msg) {
   const capture = checkCapture(msg);
   if (!capture.ok) return instructionStatus(id, "failed", text, capture.reason);
   const extra = capture.images.length || capture.context ? capture : null;
+  rooms.add(id, text, extra); // also for get_room_context, whatever becomes of the instruction
   if (city.provider === "codex" && codex) return void codex.instruct(id, text, extra);
   if (city.provider === "claude") return void claude.instruct(id, text, extra);
   instructionStatus(id, "handoff", text, "No coding agent is attached. Type it in your agent's terminal." + (extra ? " The pictures and measurements were not passed on." : ""));
@@ -195,6 +205,9 @@ const server = http.createServer(async (req, res) => {
       const replies = [];
       onLensMessage(msg, (e) => replies.push(e));
       return sendJson(res, 200, { ok: true, replies });
+    }
+    if (url.pathname === "/mcp") {
+      return await mcp.handleHttp(req, res, req.method === "POST" ? await readBody(req) : "");
     }
     if (req.method === "POST" && url.pathname === "/hook/claude") {
       const payload = JSON.parse((await readBody(req)) || "{}");

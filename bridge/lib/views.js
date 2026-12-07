@@ -7,7 +7,7 @@ const path = require("path");
 const { WebPreview, readPreviewConfig, normalizeConfig } = require("./preview");
 const { readGitGraph } = require("./gitgraph");
 const { readArchitecture } = require("./architecture");
-const { ModelArtifact } = require("./artifact");
+const { ModelArtifact, normalizeModelConfig, inside } = require("./artifact");
 
 const PREVIEW_AFTER_EDIT_MS = 1200; // let a dev server rebuild before the screenshot
 const VIEWS_AFTER_CHANGE_MS = 1500;
@@ -31,6 +31,11 @@ class RepoViews {
     this.previewTimer = null;
     this.viewsTimer = null;
     this.stale = false; // an edit was announced but not yet seen on disk
+    this.previewUrl = null; // --preview-url, used when the project's config names no page
+    // What the agent declared through the MCP tools, over the config file, until cleared
+    // or until another session is attached.
+    this.declaredWeb = null;
+    this.declaredModel = null;
   }
 
   /** A session was bound to a repository (or to none). */
@@ -40,9 +45,10 @@ class RepoViews {
     this.root = root || null;
     this.graph = null;
     this.architecture = null;
-    let config = this.root ? readPreviewConfig(this.root) : null;
-    if (!config && previewUrl) config = normalizeConfig({ url: previewUrl });
-    this.preview.configure(config);
+    this.previewUrl = previewUrl || null;
+    this.declaredWeb = null;
+    this.declaredModel = null;
+    this.preview.configure(this._configuredWeb());
     this.emit(this._previewEvent());
     this.model.configure(this.root);
     this._watchModel();
@@ -50,6 +56,62 @@ class RepoViews {
     if (!this.root) return;
     this.refreshViews();
     if (this.preview.isConfigured()) this.refreshPreview("session start");
+  }
+
+  /** The page the project's config (or --preview-url) names, or null. */
+  _configuredWeb() {
+    const config = this.root ? readPreviewConfig(this.root) : null;
+    return config || (this.previewUrl ? normalizeConfig({ url: this.previewUrl }) : null);
+  }
+
+  // ---- outputs the agent declares (MCP tools) -----------------------------------
+
+  /** Show this page on the board. -> {refused} (nothing changed) or the capture's state. */
+  async declareWeb(raw) {
+    const config = normalizeConfig(raw);
+    if (!config) return { refused: "Only http(s) pages on this computer can be shown: localhost, 127.0.0.1 or [::1], with no user name or password in the address." };
+    this.declaredWeb = config;
+    this.preview.configure(config);
+    return this.refreshPreview("agent");
+  }
+
+  /** Show this file on the pedestal. -> {refused} (nothing changed) or the model's state. */
+  declareModel(given) {
+    if (!this.root) return { refused: "No project is attached to the bridge yet, so there is nothing to resolve the path against." };
+    let rel = typeof given === "string" ? given.trim() : "";
+    if (!rel) return { refused: "Give the path of a .glb or .gltf file in the project." };
+    // An absolute path is fine as long as it is inside the project.
+    if (path.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) {
+      const abs = path.resolve(rel);
+      if (!inside(path.resolve(this.root), abs)) return { refused: `The model must be inside the project (${this.root}).` };
+      rel = path.relative(this.root, abs);
+    }
+    const spec = { path: rel.split(path.sep).join("/") };
+    const config = normalizeModelConfig(this.root, spec);
+    if (config && config.error) return { refused: config.error };
+    this.declaredModel = spec;
+    this.model.configure(this.root, spec);
+    this._watchModel();
+    this.emit(this._modelEvent());
+    return this.model.state();
+  }
+
+  /** Forget what the agent declared; the config file's choice (if any) applies again. */
+  async clearDeclared(kind) {
+    if (kind === "web") {
+      const had = !!this.declaredWeb;
+      this.declaredWeb = null;
+      this.preview.configure(this._configuredWeb());
+      if (this.preview.isConfigured()) await this.refreshPreview("agent cleared");
+      else this.emit(this._previewEvent());
+      return { had, state: this.preview.state() };
+    }
+    const had = !!this.declaredModel;
+    this.declaredModel = null;
+    this.model.configure(this.root);
+    this._watchModel();
+    this.emit(this._modelEvent());
+    return { had, state: this.model.state() };
   }
 
   /** Events that rebuild the boards and graphs in a Lens that just (re)connected. */
@@ -121,6 +183,8 @@ class RepoViews {
       // Like the preview: version/url always name the last good file; a new address per version.
       version: s.version, url: s.version > 0 ? `/model/${s.version}.${s.ext}?t=${s.changedAt}` : "",
       format: s.ext, servedFile: s.servedFile, changedAt: s.changedAt, error: s.error || "",
+      // Optional: who named this output. Older Lenses ignore it.
+      declaredBy: this.declaredModel ? "agent" : s.configured ? "config" : "",
     };
   }
 
@@ -177,6 +241,7 @@ class RepoViews {
       image: s.version > 0 ? `/preview/${s.version}.png?t=${s.capturedAt}` : "", pageUrl: s.pageUrl || "",
       width: s.width, height: s.height, capturedAt: s.capturedAt, error: s.error || "",
       selector: s.selector || "", background: s.background || "",
+      declaredBy: this.declaredWeb ? "agent" : s.configured ? "config" : "",
     };
   }
 

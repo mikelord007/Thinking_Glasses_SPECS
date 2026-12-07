@@ -92,9 +92,13 @@ class ModelArtifact {
     this._state = blankState();
   }
 
-  /** The project root (or null) and its config; forgets nothing already served. */
-  configure(root) {
-    const c = root ? readModelConfig(root) : null;
+  /**
+   * The project root (or null) and its config; forgets nothing already served.
+   * `spec` (a path or {path, maxMB}, as in the config file) replaces the config file's
+   * "model", e.g. when the agent names its output through the MCP tool.
+   */
+  configure(root, spec) {
+    const c = !root ? null : spec !== undefined ? normalizeModelConfig(root, spec) : readModelConfig(root);
     this._root = root || null;
     this._config = c && !c.error ? c : null;
     this._seen = "";
@@ -205,4 +209,4 @@ function mb(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-module.exports = { ModelArtifact, readModelConfig, normalizeModelConfig, checkModelBytes };
+module.exports = { ModelArtifact, readModelConfig, normalizeModelConfig, checkModelBytes, inside };
