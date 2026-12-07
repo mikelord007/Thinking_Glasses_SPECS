@@ -50,7 +50,7 @@
   var q = { open: false, request: null, choice: null, sending: false };
   var show = null;
   var soundOn = false, audio = null;
-  var themeIndex = 0;
+  var themeIndex = Math.max(0, TG.THEME_ORDER.indexOf(TG.DEFAULT_THEME));
   var started = false, visible = false;
 
   var city = new TG.City($("scene"), $("labels"), {

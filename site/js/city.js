@@ -47,7 +47,8 @@
   };
   TG.THEME_ORDER = ["classic", "christmas", "halloween"];
   TG.THEMES = THEMES;
-  var theme = THEMES.classic;
+  TG.DEFAULT_THEME = "christmas";
+  var theme = THEMES[TG.DEFAULT_THEME];
 
   function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
   function lin(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
@@ -474,7 +475,7 @@
     this.reduced = !!opts.reducedMotion;
     this.onPick = opts.onPick || function () {};
     this.onBubble = opts.onBubble || function () {};
-    this.themeId = "classic";
+    this.themeId = TG.DEFAULT_THEME;
     this.districts = {};
     this.agents = {};
     this.effects = [];
