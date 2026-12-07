@@ -81,7 +81,7 @@ Rules the city relies on:
 - `agentId` is stable for the life of a child, also when two children share a role. `agent_spawn` for a known `agentId` is ignored (reconnects never duplicate workers).
 - `building` is a district id from `session_start.districts` / `district_added`, or `square` for anything without an attributable path (the parent and shared work stay in the square).
 - Ordering: a `district_added` precedes any event naming that district, and a `file_added` for a path is always emitted before any `agent_activity` or `file_touch` that references the path. A path is never referenced after its `file_removed` (until it is added again).
-- `lot`, `plot` and `side` never change for an existing district/file during a session; `side` can only grow (reported on `file_added`).
+- `lot` and `plot` never change for an existing district/file, in a session or across bridge restarts. `side` can only grow (reported on `file_added`), and only when a district has no free plot left; a new district starts with spare plots (two at least, a quarter more when large) so this is rare. A plot's row and column in the grid do not depend on `side`, so growth keeps every building's neighbours; the Lens draws the block tighter to fit the new row and column.
 - An `input_request` whose `agentId` is the parent shows the hand and bubble at the parent.
 - A failed test or an idle worker is `agent_activity` / `agent_done`, never `input_request`. Only an explicit request for a decision raises a hand.
 - `input_ack` and `resume` are always two separate events. "Sent" follows `input_ack`; the hand lowers on `resume`.

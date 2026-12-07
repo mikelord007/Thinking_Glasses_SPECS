@@ -9,7 +9,7 @@ const { spawnSync } = require("child_process");
 const CACHE = fs.mkdtempSync(path.join(os.tmpdir(), "tg-cache-"));
 process.env.TG_CITY_CACHE_DIR = CACHE;
 
-const { Inventory, tierFor } = require("../lib/inventory");
+const { Inventory, tierFor, sideFor } = require("../lib/inventory");
 const { City } = require("../lib/city");
 const { ClaudeAdapter } = require("../lib/claude");
 const { agentFile, diskChange } = require("../lib/files");
@@ -162,6 +162,16 @@ test("lots and plots survive a fresh Inventory on the same root (cache)", () => 
   assert.equal(second.districtFor("web/b.ts"), "web");
   assert.equal(lotsOf(second).lib, 2); // lowest free lot
   assert.deepEqual(tracked(second).length, 12);
+});
+
+test("a district starts with spare plots: two at least, a quarter more when large", () => {
+  assert.equal(sideFor(1), 2);
+  assert.equal(sideFor(2), 2);
+  assert.equal(sideFor(7), 3);
+  assert.equal(sideFor(12), 4); // 12 + 3 spare fit 16
+  assert.equal(sideFor(13), 5); // 13 + 4 spare do not
+  assert.equal(sideFor(20), 5);
+  assert.equal(sideFor(500), 10);
 });
 
 test("side grows when plots run out, without moving existing plots", () => {

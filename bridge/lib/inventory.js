@@ -34,10 +34,16 @@ function tierFor(lines) {
   return 5;
 }
 
-/** Smallest s >= 2 with s*s >= n + 2, capped at MAX_SIDE. */
+/**
+ * Grid side for a district first seen with n files: room for the files plus
+ * spare plots (a quarter more, at least two), capped at MAX_SIDE. A grid that
+ * has to grow makes the Lens draw the whole block tighter, so large districts
+ * start with enough room that this is rare.
+ */
 function sideFor(n) {
+  const want = n + Math.max(2, Math.ceil(n / 4));
   let s = 2;
-  while (s * s < n + 2 && s < MAX_SIDE) s++;
+  while (s * s < want && s < MAX_SIDE) s++;
   return s;
 }
 
