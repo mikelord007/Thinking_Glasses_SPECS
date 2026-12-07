@@ -6,6 +6,7 @@
 const { Inventory, relativeToRepo } = require("./inventory");
 const { agentFile, agentFileDone } = require("./files");
 const { gitOpOf } = require("./ops");
+const { TranscriptModels, subagentTranscriptPath } = require("./transcript");
 
 const PARENT = "parent";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -13,6 +14,7 @@ const READ_TOOLS = new Set(["Read", "Grep", "Glob"]);
 const SPAWN_TOOLS = new Set(["Agent", "Task"]);
 const LENS_ANSWER_WAIT_MS = 9 * 60 * 1000; // stays under the 600 s hook timeout
 const MAX_LENS_OPTIONS = 4; // AskUserQuestion offers 2-4 options; the card shows up to four
+const MODEL_RECHECK_MS = 1500; // a reply reaches the transcript shortly after its hook
 
 class ClaudeAdapter {
   /** `holdStopMs`: keep each finished turn open this long so a Lens instruction can start the next one. */
@@ -22,7 +24,12 @@ class ClaudeAdapter {
     this.lensConnected = lensConnected;
     this.holdStopMs = holdStopMs;
     this.onInstruction = onInstruction || (() => {}); // (id, state, text, detail)
-    this.model = "";
+    this.model = ""; // the session's model, "" until known
+    this.transcriptModel = ""; // the newest model the session transcript showed
+    this.transcripts = new TranscriptModels();
+    this.transcriptPath = ""; // the session's transcript, from the latest hook
+    this.recheckTimer = null;
+    this.workers = new Map(); // agentId -> {fromCall, own, sessionFilled, transcript}
     this.busy = false; // between a prompt and the Stop that ends its turn
     this.queued = []; // instructions waiting for the turn to end: [{id, text}]
     this.heldStop = null; // resolver of a Stop hook kept open for an instruction
@@ -48,11 +55,7 @@ class ClaudeAdapter {
       this.awaitingResume = null;
     }
 
-    if (p.model && p.model !== this.model) {
-      // Only SessionStart carries a model, and it is the session's, not a subagent's.
-      this.model = String(p.model);
-      this.city.info(PARENT, { model: this.model, modelScope: "session" });
-    }
+    this._noteModels(p, event, agentId);
 
     switch (event) {
       case "UserPromptSubmit":
@@ -64,9 +67,9 @@ class ClaudeAdapter {
       case "SubagentStart": {
         const pending = this.pendingSpawns.shift() || {};
         const label = this._labelFor(pending.description || p.agent_type);
-        // A subagent runs on the model its Agent call named, else on the session's.
-        const model = pending.model || this.model;
-        this.city.spawn(agentId, "worker", label, { task: pending.description || "", model, modelScope: pending.model ? "agent" : "session" });
+        const { model, modelScope } = workerModel(pending.model, this._subagentModel(p, agentId), this.model);
+        this.workers.set(agentId, { fromCall: !!pending.model, own: !pending.model && modelScope === "agent", sessionFilled: modelScope === "session" });
+        this.city.spawn(agentId, "worker", label, { task: pending.description || "", model, modelScope });
         return undefined;
       }
       case "SubagentStop":
@@ -90,6 +93,8 @@ class ClaudeAdapter {
         return this._stop(p);
       case "SessionEnd":
         this._releaseStop(undefined);
+        clearTimeout(this.recheckTimer);
+        this.recheckTimer = null;
         this.city.end();
         this.sessionId = null;
         return undefined;
@@ -107,6 +112,13 @@ class ClaudeAdapter {
     this.inventory = Inventory.for(this.root).scan();
     this.pendingSpawns = [];
     this.labelCounts.clear();
+    this.model = "";
+    this.transcriptModel = "";
+    this.transcripts = new TranscriptModels();
+    this.transcriptPath = "";
+    clearTimeout(this.recheckTimer);
+    this.recheckTimer = null;
+    this.workers.clear();
     this.busy = false;
     this.queued = [];
     this._releaseStop(undefined);
@@ -124,6 +136,86 @@ class ClaudeAdapter {
     });
     this.city.spawn(PARENT, "parent", "Parent");
     return true;
+  }
+
+  // ---- which model each agent runs on ----------------------------------------
+  //
+  // Sources, most direct first: SessionStart's `model` (a command hook, see the
+  // example settings), PostModelSwitch's `to_model`, and the newest assistant
+  // entry of the transcript every hook payload names. A worker's model comes from
+  // its Agent call, else from its own transcript, else it is the session's model
+  // labelled as the session default. Nothing known: no model is sent.
+
+  _noteModels(p, event, agentId) {
+    if (p.transcript_path) this.transcriptPath = p.transcript_path;
+    const reported = event === "SessionStart" ? p.model : event === "PostModelSwitch" ? p.to_model : "";
+    if (reported) {
+      this._setSessionModel(String(reported), event);
+      // What the transcript shows now predates this report: only a later reply may change it.
+      this.transcriptModel = this.transcripts.latest(p.transcript_path, { sidechain: false });
+    } else {
+      this._sessionFromTranscript();
+    }
+    if (agentId !== PARENT && event !== "SubagentStart") this._noteWorkerModel(p, agentId);
+    this._recheckSoon();
+  }
+
+  _sessionFromTranscript() {
+    const fromTranscript = this.transcripts.latest(this.transcriptPath, { sidechain: false });
+    // The transcript only moves the model when its own newest reply changed model.
+    if (fromTranscript && fromTranscript !== this.transcriptModel) {
+      this.transcriptModel = fromTranscript;
+      this._setSessionModel(fromTranscript, "transcript");
+    }
+  }
+
+  /**
+   * Claude Code writes a reply to the transcript a moment after the hook that
+   * reports its tool call, so while a model is still unknown, look once more
+   * shortly afterwards instead of waiting for the next hook.
+   */
+  _recheckSoon() {
+    if (this.recheckTimer) return;
+    const waiting = () => !this.model || [...this.workers.values()].some((w) => !w.fromCall && !w.own);
+    if (!this.sessionId || !waiting()) return;
+    const sessionId = this.sessionId;
+    this.recheckTimer = setTimeout(() => {
+      this.recheckTimer = null;
+      if (this.sessionId !== sessionId) return;
+      this._sessionFromTranscript();
+      for (const id of this.workers.keys()) this._noteWorkerModel({ transcript_path: this.transcriptPath }, id);
+    }, MODEL_RECHECK_MS);
+    if (this.recheckTimer.unref) this.recheckTimer.unref();
+  }
+
+  _setSessionModel(model, source) {
+    if (!model || model === this.model) return;
+    this.model = model;
+    this.log("claude model", model, "from", source);
+    // The parent is the session's main thread; labelled "session" like the Codex parent.
+    this.city.info(PARENT, { model, modelScope: "session" });
+    // Workers that started before any model was known get the session default.
+    for (const [id, w] of this.workers) if (!w.fromCall && !w.own && !w.sessionFilled) {
+      w.sessionFilled = true;
+      this.city.info(id, { model, modelScope: "session" });
+    }
+  }
+
+  /** A worker without a model from its Agent call: its own transcript, once it has replied. */
+  _noteWorkerModel(p, agentId) {
+    const w = this.workers.get(agentId);
+    if (!w || w.fromCall) return;
+    if (!p.agent_transcript_path && w.transcript) p = { ...p, agent_transcript_path: w.transcript };
+    else if (p.agent_transcript_path) w.transcript = p.agent_transcript_path;
+    const model = this._subagentModel(p, agentId);
+    if (!model) return;
+    w.own = true;
+    this.city.info(agentId, { model, modelScope: "agent" });
+  }
+
+  _subagentModel(p, agentId) {
+    const file = p.agent_transcript_path || subagentTranscriptPath(p.transcript_path, agentId);
+    return file ? this.transcripts.latest(file) : "";
   }
 
   _labelFor(name) {
@@ -287,6 +379,17 @@ function continueWith(text) {
   };
 }
 
+/**
+ * A worker's model and whose it is: the model its Agent call named, else the one
+ * its own transcript shows, else the session's model labelled as the default.
+ */
+function workerModel(callModel, ownModel, sessionModel) {
+  if (callModel) return { model: callModel, modelScope: "agent" };
+  if (ownModel) return { model: ownModel, modelScope: "agent" };
+  if (sessionModel) return { model: sessionModel, modelScope: "session" };
+  return { model: "", modelScope: "" };
+}
+
 function isHarnessNotice(prompt) {
   return /^\s*<[a-z-]+>/.test(String(prompt || ""));
 }
@@ -297,4 +400,4 @@ function clip(s, n = 80) {
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
 }
 
-module.exports = { ClaudeAdapter };
+module.exports = { ClaudeAdapter, workerModel };

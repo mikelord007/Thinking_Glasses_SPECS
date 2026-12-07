@@ -73,3 +73,22 @@ test("codex: without a Lens the question stays in the terminal", () => {
   adapter.city.answer("codex-7", "A");
   assert.equal(sent.length, 0);
 });
+
+test("codex: a worker carries the model the server names for it, and none when it names none", async () => {
+  const { adapter, events } = makeAdapter();
+  // Field shapes from codex-cli 0.174.0's generated schema (subAgentActivity.model, thread/resume.model).
+  adapter._onNotification("item/started", { threadId: "root", item: { type: "subAgentActivity", kind: "started", agentThreadId: "c1", agentPath: "/root/one", model: "gpt-test-mini" } });
+  adapter._onNotification("item/started", { threadId: "root", item: { type: "subAgentActivity", kind: "started", agentThreadId: "c2", agentPath: "/root/two" } });
+  adapter.rpc = async () => ({ model: "gpt-test-resumed", thread: { id: "c3" } });
+  await adapter._adoptChild({ id: "c3", agentNickname: "Three" });
+  const spawn = (id) => events.find((e) => e.type === "agent_spawn" && e.agentId === id);
+  assert.deepEqual([spawn("c1").model, spawn("c1").modelScope], ["gpt-test-mini", "agent"]);
+  assert.equal(spawn("c2").model, undefined);
+  assert.equal(spawn("c3").model, undefined);
+  const info = events.find((e) => e.type === "agent_info" && e.agentId === "c3");
+  assert.deepEqual([info.model, info.modelScope], ["gpt-test-resumed", "agent"]);
+  // Learned later for a known worker, e.g. from its thread/started.
+  adapter._onNotification("thread/started", { thread: { id: "c2", parentThreadId: "root", model: "gpt-test-late" } });
+  assert.equal(events.at(-1).type, "agent_info");
+  assert.equal(events.at(-1).model, "gpt-test-late");
+});

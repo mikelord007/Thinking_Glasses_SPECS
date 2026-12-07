@@ -1,6 +1,6 @@
 {
   "hooks": {
-    "SessionStart":       [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
+    "SessionStart":       [{ "hooks": [{ "type": "command", "command": "node -e \"let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const r=require('http').request('http://127.0.0.1:8787/hook/claude',{method:'POST',headers:{'content-type':'application/json'},timeout:3000},s=>s.resume());r.on('error',()=>{});r.on('timeout',()=>r.destroy());r.end(d)})\"", "timeout": 5 }] }],
     "UserPromptSubmit":   [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
     "SubagentStart":      [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
     "SubagentStop":       [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
@@ -14,6 +14,7 @@
     ],
     "PostToolUseFailure": [{ "matcher": "Bash", "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
     "Stop":               [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 600 }] }],
+    "PostModelSwitch":    [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }],
     "SessionEnd":         [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:8787/hook/claude", "timeout": 5 }] }]
   }
 }

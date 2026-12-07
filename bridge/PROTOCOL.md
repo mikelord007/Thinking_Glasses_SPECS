@@ -37,7 +37,20 @@ File = { path, name, plot, tier, lines }
 | `file_touch` | `district`, `path`, `kind` (`edit`\|`create`), `tier`, `lines` | The file changed on disk with no agent attributed (file watcher, `--repo`). |
 | `file_removed` | `district`, `path` | The file was deleted; its plot is free. |
 | `agent_spawn` | `agentId`, `role` (`parent`\|`worker`), `label`, optional `task`, `model`, `modelScope` (`agent`\|`session`) | A figure appears. The parent stands in the town square. `task` is the name of what it was asked to do. `model` is present only when known; `modelScope: "session"` means it is the session's default model, not one reported for this agent, and the Lens labels it so. |
-| `agent_info` | `agentId`, any of `task`, `model`, `modelScope` | A fact about an existing agent became known later. |
+| `agent_info` | `agentId`, any of `task`, `model`, `modelScope` | A fact about an existing agent became known later, or changed (the model, after a switch). The snapshot sent on reconnect carries the latest values in `agent_spawn`. |
+
+Where the bridge gets `model` (it never makes one up; with no source the field is absent and the
+Lens says "Model unavailable"):
+
+- Claude parent (`modelScope: "session"`): SessionStart's `model`, PostModelSwitch's `to_model`, and
+  the newest assistant reply in the session transcript (`transcript_path`, read on every hook, so
+  it works when the bridge joins mid-session and follows a model switch).
+- Claude worker: the `model` its Agent call named (`agent`); else, once it has replied, the model
+  in its own transcript (`agent`); else the session's model (`session`, sent as `agent_info` if it
+  becomes known after the spawn).
+- Codex parent: the thread's model (`session`). Codex worker: the model the app-server names for
+  that thread (sub-agent item, `thread/started`, `thread/resume`) or the model its spawn requested
+  (`agent`).
 | `agent_activity` | `agentId`, `building` (district id or `square`), `action` (`edit`\|`read`\|`run`\|`think`\|`idle`), `file?` (basename), `path?` (repo-relative), `tier?`, `lines?`, `module?`, `detail?` | The figure stands in that district and works. When `path` is present that building is highlighted, and `tier`/`lines` are its current values (an agent's edit can change them). |
 | `input_request` | `requestId`, `agentId`, `question`, `options` (string[], up to 4), `replyChannel` (`lens`\|`terminal`), optional `freeText` (true) | The worker raises its hand and gets a "?" bubble. `terminal` means the card shows "Reply in terminal" and no answer buttons. With `freeText` the card also has a reply field (speech-to-text or keyboard) and the `answer` may be any text up to 1000 characters; without it the answer must be one of `options`. |
 | `input_ack` | `requestId`, `answer` | The session accepted the answer. The card shows "Sent" and closes. |

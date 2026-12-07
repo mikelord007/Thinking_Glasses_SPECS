@@ -17,11 +17,24 @@ npm test
 2. Copy `hooks/claude-settings.example.json` to `<your repo>/.claude/settings.json`.
    (Copies made before v2 lack the `PostToolUse` hook for `Edit|Write|...`, which
    is what adds a newly written file as a building; copy it again.)
+   `SessionStart` is a `command` hook (a one-line `node -e` that forwards the
+   payload to the bridge), because Claude Code runs only `command` and `mcp_tool`
+   hooks on that event: an `http` hook there is silently skipped. Older copies had
+   it as `http`; copy the file again. Running the bridge on another port means
+   changing `8787` in every URL, including inside that command.
 3. In the Lens, pinch **Live**.
 4. Start `claude` in that repo. The first session that reports in owns the city
    until it ends.
 
 Sub-agents appear as workers in the district that owns the file they touch.
+
+Each agent card names the model in use. The bridge reads it from the session
+transcript Claude Code names in every hook (the newest assistant reply), so it is
+known even when the bridge started mid-session, and it follows `/model` switches
+(also reported by the `PostModelSwitch` hook). A worker shows the model its Agent
+call named, else the one in its own transcript once it has replied, else the
+session's model marked "(session default)". With none of these the card says
+"Model unavailable".
 A single-select `AskUserQuestion` with one question is offered in the Lens: the
 card shows its options (up to four) and a reply field for an answer in your own
 words, spoken (the field's microphone) or typed. Several questions at once, or a

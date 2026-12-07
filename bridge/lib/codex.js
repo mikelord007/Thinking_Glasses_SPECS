@@ -214,19 +214,32 @@ class CodexAdapter {
     this.log("codex turn started on", this.rootId);
   }
 
+  /**
+   * `thread.model`: the child's own model when the server named it (the thread's
+   * `model`, a sub-agent item's resolved model, or the model its spawn requested).
+   */
   async _adoptChild(thread, subscribe = true) {
-    if (!thread || !thread.id || this.threads.has(thread.id)) return;
+    if (!thread || !thread.id) return;
+    if (this.threads.has(thread.id)) return void this._childModel(thread.id, thread.model);
     const base = thread.agentNickname || thread.agentRole || "Worker";
     const n = (this.labelCounts.get(base) || 0) + 1;
     this.labelCounts.set(base, n);
     this.threads.set(thread.id, { agentId: thread.id });
-    this.city.spawn(thread.id, "worker", n > 1 ? `${base} ${n}` : base);
+    const model = thread.model ? String(thread.model) : "";
+    this.city.spawn(thread.id, "worker", n > 1 ? `${base} ${n}` : base, { model, modelScope: "agent" });
     if (!subscribe) return;
     try {
-      await this.rpc("thread/resume", { threadId: thread.id, excludeTurns: true });
+      const res = await this.rpc("thread/resume", { threadId: thread.id, excludeTurns: true });
+      this._childModel(thread.id, (res && (res.model || (res.thread && res.thread.model))) || "");
     } catch (e) {
       this.log("codex could not subscribe to child", thread.id, String(e.message));
     }
+  }
+
+  /** A worker thread's own model became known (never the parent's, never guessed). */
+  _childModel(threadId, model) {
+    const agentId = this._agentFor(threadId);
+    if (model && agentId && agentId !== PARENT) this.city.info(agentId, { model: String(model), modelScope: "agent" });
   }
 
   _agentFor(threadId) {
@@ -296,7 +309,7 @@ class CodexAdapter {
         // child is announced; the child's own events then arrive unasked.
         if (item.kind === "started") {
           const name = String(item.agentPath || "").split("/").filter(Boolean).pop() || "worker";
-          void this._adoptChild({ id: item.agentThreadId, agentNickname: name.charAt(0).toUpperCase() + name.slice(1) }, false);
+          void this._adoptChild({ id: item.agentThreadId, agentNickname: name.charAt(0).toUpperCase() + name.slice(1), model: item.model || null }, false);
         } else if (item.kind === "completed" || item.kind === "interrupted") {
           const child = this._agentFor(item.agentThreadId);
           if (child) this.city.done(child, item.kind === "interrupted" ? "cancelled" : "success");
@@ -304,7 +317,7 @@ class CodexAdapter {
       } else if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
         for (const id of item.receiverThreadIds || []) {
           const state = (item.agentsStates || {})[id] || {};
-          void this._adoptChild({ id, agentNickname: state.nickname || null, agentRole: null });
+          void this._adoptChild({ id, agentNickname: state.nickname || null, agentRole: null, model: item.model || null });
         }
         if (method === "item/started") this.city.activity(agentId, { action: "think", detail: "delegating: " + clip(item.prompt) });
       }
