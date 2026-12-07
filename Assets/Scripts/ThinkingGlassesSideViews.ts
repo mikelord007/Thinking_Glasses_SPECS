@@ -23,8 +23,8 @@ import { ThinkingGlassesArchitectureView } from "./ThinkingGlassesArchitectureVi
 import { sameColor } from "./ThinkingGlassesColorSampler";
 import { ThinkingGlassesShowAgent } from "./ThinkingGlassesShowAgent";
 import { ExitOutcome, SoundMode, ThinkingGlassesEffects } from "./ThinkingGlassesEffects";
-import { CITY_W } from "./ThinkingGlassesCityLayout";
-import { parentSpotLocal } from "./ThinkingGlassesStreetsLayout";
+import { CITY_W, cityFootprint } from "./ThinkingGlassesCityLayout";
+import { CitySize, isCitySize, parentSpotLocal } from "./ThinkingGlassesStreetsLayout"; // [CitySize] CitySize, isCitySize
 import { RepoOpEvent } from "./ThinkingGlassesProtocol";
 import { ThinkingGlassesPedestal } from "./ThinkingGlassesPedestal";
 import { THEMES, ThemeId, isThemeId } from "./ThinkingGlassesTheme";
@@ -48,10 +48,14 @@ export interface Settings {
   sound: SoundMode;
   reducedEffects: boolean;
   theme: ThemeId;
+  /** [CitySize] Compact (desk) or Enlarged (floor). */
+  size: CitySize;
 }
 const KEY_SOUND = "tg.sound";
 const KEY_REDUCED = "tg.reducedEffects";
 const KEY_THEME = "tg.theme";
+const KEY_SIZE = "tg.citySize"; // [CitySize]
+const SIZE_LABELS: { [size: string]: string } = { compact: "Compact (desk)", enlarged: "Enlarged (floor)" }; // [CitySize]
 
 export interface SideViewDeps {
   uiRoot: SceneObject;
@@ -69,6 +73,10 @@ export class ThinkingGlassesSideViews {
   onSettingsChanged: ((settings: Settings) => void) | null = null;
   /** [arch-model] The Architecture view opened (true) or closed (false). */
   onArchitectureChanged: ((active: boolean) => void) | null = null;
+  /** [CitySize] Settings' "Reset position" was pinched. */
+  onResetPosition: (() => void) | null = null;
+  /** [CitySize] Whether the city stands where the user moved it (shown on the Settings card). */
+  isCityMoved: () => boolean = () => false;
 
   private deps: SideViewDeps;
   private board: ThinkingGlassesInfoCard;
@@ -81,7 +89,7 @@ export class ThinkingGlassesSideViews {
   private effects: ThinkingGlassesEffects;
   private settingsCard: ThinkingGlassesInfoCard;
   private settingsOpen: boolean = false;
-  private settings: Settings = { sound: "all", reducedEffects: false, theme: "classic" };
+  private settings: Settings = { sound: "all", reducedEffects: false, theme: "classic", size: "compact" };
   private opLog: string[] = [];
 
   private remoteMedia: RemoteMediaModule = require("LensStudio:RemoteMediaModule");
@@ -110,7 +118,7 @@ export class ThinkingGlassesSideViews {
     this.show = new ThinkingGlassesShowAgent({
       uiRoot: deps.uiRoot,
       camera: deps.camera,
-      standWorld: () => this.deps.city.localToWorld(STAND_LOCAL),
+      standWorld: () => this.deps.city.sideAnchorWorld(STAND_LOCAL), // [CitySize] was localToWorld
       getFeed: deps.getFeed,
       isLive: deps.isLive,
     });
@@ -154,7 +162,8 @@ export class ThinkingGlassesSideViews {
       isLive: () => this.deps.isLive(),
     });
     this.pedestal.onClose = () => this.setPedestalOpen(false);
-    this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: 21, rows: 3, buttons: 3, viewDistanceCm: 85 });
+    // [CitySize] was width 21, rows 3, buttons 3: + "Size" row/button and "Reset position".
+    this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: 34, rows: 5, buttons: 5, viewDistanceCm: 85 });
     this.settingsCard.onClose = () => this.setSettingsOpen(false);
     this.settingsCard.onButton = (id) => this.cycleSetting(id);
     this.loadSettings();
@@ -192,6 +201,21 @@ export class ThinkingGlassesSideViews {
   cityChanged(): void {
     this.architecture.refreshNames(); // [arch-model]
     if (this.railway.getSelected()) this.drawCommitMarks(this.railway.getSelected());
+    this.cityMoved(); // [CitySize] the footprint may have changed
+  }
+
+  /**
+   * [CitySize] The city was moved, turned, resized or switched size: the railway
+   * and pedestal keep their distance from its edges; open cards beside it follow.
+   */
+  cityMoved(): void {
+    const fp = cityFootprint();
+    this.railway.setCityDepth(fp.d);
+    this.pedestal.setCityWidth(fp.w);
+    const eye = this.deps.camera.getTransform().getWorldPosition();
+    if (this.boardOpen) this.board.setPose(this.deps.city.sideAnchorWorld(STAND_LOCAL), eye);
+    if (this.settingsOpen) this.settingsCard.setPose(this.deps.city.sideAnchorWorld(SETTINGS_LOCAL), eye);
+    this.show.repose();
   }
 
   /** A new session (or mode): forget what belonged to the old one. */
@@ -308,7 +332,7 @@ export class ThinkingGlassesSideViews {
     const opening = open && !this.boardOpen;
     this.boardOpen = open;
     this.renderBoard();
-    if (opening) this.board.setPose(this.deps.city.localToWorld(STAND_LOCAL), this.deps.camera.getTransform().getWorldPosition());
+    if (opening) this.board.setPose(this.deps.city.sideAnchorWorld(STAND_LOCAL), this.deps.camera.getTransform().getWorldPosition()); // [CitySize] was localToWorld
   }
 
   private boardStatus(): string {
@@ -449,14 +473,15 @@ export class ThinkingGlassesSideViews {
   // ---- Settings ------------------------------------------------------------------------
 
   getSettings(): Settings {
-    return { sound: this.settings.sound, reducedEffects: this.settings.reducedEffects, theme: this.settings.theme };
+    return { sound: this.settings.sound, reducedEffects: this.settings.reducedEffects, theme: this.settings.theme, size: this.settings.size };
   }
 
   /** Change settings (any subset); stored for the next session where the device allows it. */
-  applySettings(change: { sound?: SoundMode; reducedEffects?: boolean; theme?: ThemeId }): void {
+  applySettings(change: { sound?: SoundMode; reducedEffects?: boolean; theme?: ThemeId; size?: CitySize }): void {
     if (change.sound !== undefined) this.settings.sound = change.sound;
     if (change.reducedEffects !== undefined) this.settings.reducedEffects = change.reducedEffects;
     if (change.theme !== undefined) this.settings.theme = change.theme;
+    if (change.size !== undefined && isCitySize(change.size)) this.settings.size = change.size; // [CitySize]
     this.effects.setSoundMode(this.settings.sound);
     this.effects.setReducedEffects(this.settings.reducedEffects);
     this.saveSettings();
@@ -474,6 +499,13 @@ export class ThinkingGlassesSideViews {
     } else if (id === "theme") {
       const i = THEMES.map((t) => t.id).indexOf(s.theme);
       this.applySettings({ theme: THEMES[(i + 1) % THEMES.length].id });
+    } else if (id === "size") {
+      // [CitySize]
+      this.applySettings({ size: s.size === "compact" ? "enlarged" : "compact" });
+    } else if (id === "resetPosition") {
+      // [CitySize]
+      if (this.onResetPosition) this.onResetPosition();
+      this.renderSettings();
     }
   }
 
@@ -481,7 +513,7 @@ export class ThinkingGlassesSideViews {
     const opening = open && !this.settingsOpen;
     this.settingsOpen = open;
     this.renderSettings();
-    if (opening) this.settingsCard.setPose(this.deps.city.localToWorld(SETTINGS_LOCAL), this.deps.camera.getTransform().getWorldPosition());
+    if (opening) this.settingsCard.setPose(this.deps.city.sideAnchorWorld(SETTINGS_LOCAL), this.deps.camera.getTransform().getWorldPosition()); // [CitySize] was localToWorld
   }
 
   private renderSettings(): void {
@@ -498,9 +530,25 @@ export class ThinkingGlassesSideViews {
         { text: "Sound: " + (sound ? sound.label : s.sound), accent: s.sound !== "all" },
         { text: "Effects: " + (s.reducedEffects ? "Reduced (no particles or flashes)" : "Full") },
         { text: "Theme: " + (theme ? theme.label : s.theme) },
+        // [CitySize] two rows and two buttons
+        { text: "Size: " + (SIZE_LABELS[s.size] || s.size) },
+        { text: "Position: " + (this.isCityMoved() ? "moved by hand (grab the bar to move again)" : "default (grab the bar at the front edge to move)") },
       ],
-      buttons: [{ id: "sound", label: "Sound" }, { id: "effects", label: "Effects" }, { id: "theme", label: "Theme" }],
+      buttons: [
+        { id: "sound", label: "Sound" }, { id: "effects", label: "Effects" }, { id: "theme", label: "Theme" },
+        { id: "size", label: "Size" }, { id: "resetPosition", label: "Reset position" },
+      ],
     });
+  }
+
+  /** [CitySize] Re-render the Settings card (the city was moved or reset). */
+  refreshSettings(): void {
+    this.renderSettings();
+  }
+
+  /** [CitySize] Test surface: pinch a Settings button by id without a hand. */
+  pressSetting(id: string): void {
+    this.cycleSetting(id);
   }
 
   private loadSettings(): void {
@@ -511,6 +559,8 @@ export class ThinkingGlassesSideViews {
       if (sound === "all" || sound === "requests" || sound === "mute") this.settings.sound = sound;
       if (store.has(KEY_REDUCED)) this.settings.reducedEffects = store.getBool(KEY_REDUCED);
       if (isThemeId(theme)) this.settings.theme = theme;
+      const size = store.getString(KEY_SIZE); // [CitySize]
+      if (isCitySize(size)) this.settings.size = size;
     } catch (err) {
       print("[ThinkingGlasses] settings could not be read: " + err);
     }
@@ -524,6 +574,7 @@ export class ThinkingGlassesSideViews {
       store.putString(KEY_SOUND, this.settings.sound);
       store.putBool(KEY_REDUCED, this.settings.reducedEffects);
       store.putString(KEY_THEME, this.settings.theme);
+      store.putString(KEY_SIZE, this.settings.size); // [CitySize]
     } catch (err) {
       print("[ThinkingGlasses] settings could not be stored: " + err);
     }

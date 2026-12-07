@@ -377,6 +377,13 @@ export class ThinkingGlassesShowAgent {
     this.card.setPose(this.deps.standWorld(), this.poseLookAt);
   }
 
+  /** The city (and so the stand) moved or changed size: put the open card back on the stand, facing the wearer. */
+  repose(): void {
+    if (!this.isOpen()) return;
+    this.poseLookAt = this.deps.camera.getTransform().getWorldPosition();
+    this.card.setPose(this.deps.standWorld(), this.poseLookAt);
+  }
+
   // ---- Test surface ----------------------------------------------------------------
 
   getCard(): ThinkingGlassesInfoCard {

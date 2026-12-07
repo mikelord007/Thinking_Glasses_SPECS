@@ -140,6 +140,11 @@ export class TGInteractor extends DefaultLeafInteractor {
 
 export async function waitForMainStarted(main: ThinkingGlassesMain): Promise<void> {
   await waitUntil(() => main.getModeLabelText() !== "", 10000, () => "ThinkingGlassesMain never initialised")
+  // The stored size survives runs: every check starts on the desk (c20 switches size itself).
+  if (main.getCity().getCitySize() !== "compact") {
+    main.setCitySizeSetting("compact")
+    await sleep(300)
+  }
 }
 
 /** Menu entry object names (MenuWeb, MenuShowAgent, ...) by view. */

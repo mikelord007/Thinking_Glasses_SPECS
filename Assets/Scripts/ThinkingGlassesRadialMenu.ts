@@ -184,6 +184,7 @@ export class ThinkingGlassesRadialMenu {
     cardHolder.getTransform().setLocalPosition(new vec3(0, 0, -MENU_DISTANCE_CM + 0.2));
     this.sessionCard = new ThinkingGlassesInfoCard(cardHolder, "SessionCard", {
       width: SESSION_W, rows: 2, buttons: 2, viewDistanceCm: 70, rowLines: 2,
+      citySized: false, // head-locked with the menu: the same size in both city sizes
     });
     this.sessionCard.onClose = () => this.setSessionOpen(false);
     this.sessionCard.onButton = (id) => {

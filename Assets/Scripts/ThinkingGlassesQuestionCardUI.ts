@@ -115,6 +115,7 @@ export class ThinkingGlassesQuestionCardUI extends BaseScriptComponent {
   private questionText = ""
   private options: string[] = []
   private replyChannel: ReplyChannel = "lens"
+  private uiScale: number = 1
   private status: QuestionStatus = "none"
   private chosenIndex = -1
   private lastPinchedIndex = -1
@@ -235,9 +236,21 @@ export class ThinkingGlassesQuestionCardUI extends BaseScriptComponent {
       rotation = quat.lookAt(dir, up)
     }
     // The plate hangs from the top of a CARD_H_MAX box; its bottom edge is cardHeight() below that.
-    const center = bottomCenterWorld.add(rotation.multiplyVec3(vec3.up()).uniformScale(this.cardHeight() - CARD_H_MAX / 2))
+    // Drawn at uiScale (1 with the desk city, larger with the floor city).
+    const k = this.uiScale
+    transform.setWorldScale(new vec3(k, k, k))
+    const center = bottomCenterWorld.add(rotation.multiplyVec3(vec3.up()).uniformScale((this.cardHeight() - CARD_H_MAX / 2) * k))
     transform.setWorldRotation(rotation)
     transform.setWorldPosition(center)
+  }
+
+  /** Size of the card (1 = as designed for the desk); applied at the next setPose. */
+  public setUiScale(scale: number): void {
+    this.uiScale = scale > 0 ? scale : 1
+  }
+
+  public getUiScale(): number {
+    return this.uiScale
   }
 
   /** Closes the card. Does NOT fire onClose. */

@@ -35,6 +35,12 @@ import { ThinkingGlassesLiveFeed } from "./ThinkingGlassesLiveFeed";
 import { FOCUS_TAG_LOCAL } from "./ThinkingGlassesCityLayout";
 import { ModeLabels } from "./ThinkingGlassesSceneContracts";
 import { ThinkingGlassesTalkToAgent } from "./ThinkingGlassesTalkToAgent"; // [talk]
+// [CitySize] Compact / Enlarged and moving the city.
+import { SceneNames } from "./ThinkingGlassesSceneContracts";
+import { ThinkingGlassesCityPlacement, findRootObject } from "./ThinkingGlassesCityPlacement";
+import { cityFootprint } from "./ThinkingGlassesCityLayout";
+import { CitySize } from "./ThinkingGlassesStreetsLayout";
+import { sizeProfile } from "./ThinkingGlassesCitySize";
 
 const requestChime = requireAsset("../GeneratedSFX/RequestChime.wav") as AudioTrackAsset;
 
@@ -115,6 +121,11 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private views!: ThinkingGlassesSideViews;
   private menu!: ThinkingGlassesRadialMenu;
   private appliedThemeId: string = "";
+  // [CitySize]
+  private placement: ThinkingGlassesCityPlacement | null = null;
+  private appliedSize: CitySize | "" = "";
+  private lastPoseVersion: number = -1;
+  private lastGridId: string = "";
 
   private started: boolean = false;
   private startPending: boolean = false;
@@ -214,6 +225,18 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       getFeed: () => this.feed,
       isLive: () => this.mode === "live",
     });
+    // [CitySize] before the first applySettings, which applies the stored size.
+    this.placement = new ThinkingGlassesCityPlacement({
+      cityRoot: this.cityRoot,
+      camera: this.camera.getSceneObject(),
+      material: this.vertexColorMaterial,
+      deskRoot: findRootObject(SceneNames.deskRoot),
+      getFootprint: () => cityFootprint(),
+    });
+    this.views.onResetPosition = () => {
+      if (this.placement) this.placement.resetPosition();
+    };
+    this.views.isCityMoved = () => !!this.placement && this.placement.isMoved();
     this.views.onSettingsChanged = (settings) => this.applySettings(settings);
     this.applySettings(this.views.getSettings());
     // [arch-model] begin: Architecture replaces the city while open. The cards and name
@@ -283,6 +306,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.trackFrame(dt);
     if (this.feed) this.feed.update(dt);
     this.city.update(dt);
+    this.syncCityPlacement(dt); // [CitySize]
     this.syncBubbleAnchors();
     this.bubbles.update(dt);
     this.syncChips();
@@ -424,6 +448,74 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     // Its sound plays once when it is chosen (not for the stored theme at start).
     const sound = themeDef(settings.theme).sound;
     if (changed && !first && sound) this.views.getEffects().playSound(sound);
+    if (settings.size !== this.appliedSize) this.setCitySize(settings.size); // [CitySize]
+  }
+
+  // ------------------------------------------------------- [CitySize] size and place
+
+  /**
+   * [CitySize] Compact (desk) or Enlarged (floor): lay the city out once for the
+   * size, scale and place CityRoot, size the floating UI. State is untouched:
+   * agents, bubbles, a pending question and the open detail carry over.
+   */
+  private setCitySize(size: CitySize): void {
+    this.appliedSize = size;
+    const p = sizeProfile(size);
+    this.city.setCitySize(size);
+    ThinkingGlassesInfoCard.cityUiScale = p.cardScale;
+    this.questionCard.setUiScale(p.cardScale);
+    this.labels.setUiScale(p.labelScale);
+    if (this.placement) this.placement.setSize(size);
+    this.lastGridId = this.city.getGridId();
+    this.lastTagKey = "";
+    this.views.cityChanged();
+    this.reposeCityUi();
+  }
+
+  /** [CitySize] Per frame: the grab handle, a grown grid, and UI that follows a moved city. */
+  private syncCityPlacement(dt: number): void {
+    if (!this.placement) return;
+    const gridId = this.city.getGridId();
+    if (gridId !== this.lastGridId) {
+      this.lastGridId = gridId;
+      this.placement.footprintChanged();
+    }
+    this.placement.update(dt);
+    const version = this.placement.getPoseVersion();
+    if (version !== this.lastPoseVersion) {
+      this.lastPoseVersion = version;
+      this.reposeCityUi();
+    }
+  }
+
+  /** [CitySize] Everything posed from the city in world space goes back to its place on the city. */
+  private reposeCityUi(): void {
+    this.lastPoseVersion = this.placement ? this.placement.getPoseVersion() : this.lastPoseVersion;
+    this.refreshLabels();
+    const cardId = this.state.getOpenCardRequestId();
+    const req = cardId ? this.state.getRequest(cardId) : null;
+    if (req && this.questionCard.isOpen()) {
+      const owner = req.ownerAgentId ? this.state.getAgent(req.ownerAgentId) : null;
+      this.questionCard.setPose(this.cardBottomWorld(owner ? owner.building : ""), this.cameraPosition());
+    }
+    const agentId = this.state.getOpenAgentId();
+    const agent = agentId ? this.state.getAgent(agentId) : null;
+    if (agent && this.agentCard.isOpen()) this.agentCard.setPose(this.cardBottomWorld(agent.building), this.cameraPosition());
+    if (this.labels.isInteriorTagVisible()) this.poseInteriorTag();
+    this.views.cityMoved();
+    this.views.refreshSettings();
+  }
+
+  /** [CitySize] Bottom centre of a card for a district (Enlarged: at reading height over the floor map). */
+  private cardBottomWorld(districtId: string): vec3 {
+    return this.city.uiPointWorld(this.city.getCardBottomLocal(districtId));
+  }
+
+  private poseInteriorTag(): void {
+    this.labels.setInteriorTagPose(
+      this.city.localToWorld(new vec3(FOCUS_TAG_LOCAL.x, FOCUS_TAG_LOCAL.y, FOCUS_TAG_LOCAL.z)),
+      this.cameraPosition()
+    );
   }
 
   private applyEffects(effects: CityEffect[]): void {
@@ -578,10 +670,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       if (key !== this.lastTagKey || !this.labels.isInteriorTagVisible()) {
         this.lastTagKey = key;
         this.labels.showFileTag(this.tagContent(district, shown));
-        this.labels.setInteriorTagPose(
-          this.city.localToWorld(new vec3(FOCUS_TAG_LOCAL.x, FOCUS_TAG_LOCAL.y, FOCUS_TAG_LOCAL.z)),
-          this.cameraPosition()
-        );
+        this.poseInteriorTag(); // [CitySize] same pose, shared with reposeCityUi
       }
     } else if (this.labels.isInteriorTagVisible()) {
       this.labels.hideInteriorTag();
@@ -609,7 +698,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.agentCard.show({ title: content.title, rows: content.rows, buttons: buttons }); // [talk] + buttons
     if (opening) {
       // Posed once on open, like the question card.
-      this.agentCard.setPose(this.city.localToWorld(this.city.getCardBottomLocal(agent.building)), this.cameraPosition());
+      this.agentCard.setPose(this.cardBottomWorld(agent.building), this.cameraPosition()); // [CitySize] was localToWorld
     }
   }
 
@@ -668,7 +757,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       freeText: req.freeText && req.replyChannel === "lens",
     });
     // Posed once on open, then it stays put: looking away never moves or closes it.
-    const bottom = this.city.localToWorld(this.city.getCardBottomLocal(owner ? owner.building : ""));
+    const bottom = this.cardBottomWorld(owner ? owner.building : ""); // [CitySize] was localToWorld
     this.questionCard.setPose(bottom, this.cameraPosition());
     this.lastCardStatusKey = "";
   }
@@ -859,6 +948,24 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   /** The city view (plan, roofs, labels) for layout checks. */
   getCity(): ThinkingGlassesCityController {
     return this.city;
+  }
+  /** [CitySize] The city state (districts and their files) for layout checks; read only. */
+  getState(): ThinkingGlassesCityState {
+    return this.state;
+  }
+  /** [CitySize] Where the city is and its grab handle (test surface). */
+  getPlacement(): ThinkingGlassesCityPlacement | null {
+    return this.placement;
+  }
+  /** [CitySize] Switch size through Settings, as the Size button does (stored like the other settings). */
+  setCitySizeSetting(size: CitySize): void {
+    if (this.started) this.views.applySettings({ size: size });
+  }
+  /** [CitySize] The question card's world position and scale (test surface). */
+  getQuestionCardPose(): { position: vec3; scale: number } | null {
+    if (!this.started || !this.questionCard.isOpen()) return null;
+    const t = this.questionCard.getSceneObject().getTransform();
+    return { position: t.getWorldPosition(), scale: t.getWorldScale().x };
   }
   /** Hide the district name plates (for looking at the city without reading). */
   setLabelsHidden(hidden: boolean): void {

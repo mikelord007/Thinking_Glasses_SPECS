@@ -129,9 +129,11 @@ export class ThinkingGlassesBubbleController {
   setAnchorWorld(agentId: string, figureTopWorld: vec3): void {
     const entry = this.find(agentId);
     if (!entry) return;
+    // The bubble is drawn under BubblesRoot (inside CityRoot): its gap grows with the city's scale.
+    const k = isNull(this.bubblesRoot) ? 1 : this.bubblesRoot.getTransform().getWorldScale().y;
     const centre = new vec3(
       figureTopWorld.x,
-      figureTopWorld.y + BUBBLE_GAP_CM + BUBBLE_SIZE_CM.y / 2,
+      figureTopWorld.y + (BUBBLE_GAP_CM + BUBBLE_SIZE_CM.y / 2) * k,
       figureTopWorld.z
     );
     const t = entry.root.getTransform();

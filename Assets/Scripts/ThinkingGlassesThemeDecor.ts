@@ -13,7 +13,8 @@
 
 import { MeshPart, makeChild } from "./Meshes/MeshKit";
 import { addPumpkin } from "./Meshes/CityBuilder";
-import { CITY_D, CITY_W } from "./ThinkingGlassesCityLayout";
+import { cityFootprint } from "./ThinkingGlassesCityLayout";
+import { streetsLanternSpots } from "./ThinkingGlassesStreetsLayout";
 import { ThemeDef } from "./ThinkingGlassesTheme";
 
 const SNOW_TOP_CM = 22;
@@ -53,7 +54,8 @@ export class ThinkingGlassesThemeDecor {
 
     if (this.lanterns && !isNull(this.lanterns)) this.lanterns.destroy();
     this.lanterns = null;
-    const spots = theme.decor.lanterns;
+    // The theme says whether there are lanterns; where they stand follows the city's grid (Compact / Enlarged).
+    const spots = theme.decor.lanterns.length > 0 ? streetsLanternSpots() : [];
     this.lanternCount = spots.length;
     if (this.lanternCount > 0) {
       this.lanterns = makeChild(this.root, "Lanterns");
@@ -131,10 +133,10 @@ export class ThinkingGlassesThemeDecor {
   }
 
   private randomX(): number {
-    return (this.random() - 0.5) * (CITY_W - 2);
+    return (this.random() - 0.5) * (cityFootprint().w - 2);
   }
 
   private randomZ(): number {
-    return (this.random() - 0.5) * (CITY_D - 2);
+    return (this.random() - 0.5) * (cityFootprint().d - 2);
   }
 }

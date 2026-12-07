@@ -24,7 +24,9 @@ import { CARD_BOTTOM_Y_CM, PAD_TOP, SlotAllocator, SQUARE_SLOT } from "./Thinkin
 import { MeshPart, makeChild } from "./Meshes/MeshKit";
 import { buildStreetsGround } from "./Meshes/StreetsBuilder";
 import { ThinkingGlassesStreetsDistrictView } from "./ThinkingGlassesStreetsDistrictView";
-import { STREETS_SQUARE, STREET_BLOCKS, StreetsPlan, parentSpotLocal, streetShape, streetsSquareSpot } from "./ThinkingGlassesStreetsLayout";
+import { CitySize, StreetsPlan, parentSpotLocal, setActiveStreetsGrid, streetShape, streetsSquareSpot } from "./ThinkingGlassesStreetsLayout";
+import { SizeProfile, remapCompactXZ, sizeProfile, uiHeightWorld } from "./ThinkingGlassesCitySize";
+import { cityFootprint } from "./ThinkingGlassesCityLayout";
 import { RuntimeNames, SceneNames } from "./ThinkingGlassesSceneContracts";
 import { FigureVariant, ThemeDef, ThemeId, activeTheme, setActiveTheme } from "./ThinkingGlassesTheme";
 import { ThinkingGlassesThemeDecor } from "./ThinkingGlassesThemeDecor";
@@ -62,6 +64,9 @@ export class ThinkingGlassesCityController {
   private views: { [districtId: string]: ThinkingGlassesStreetsDistrictView } = {};
   /** Which blocks and cells each district has, kept in step with state. */
   private plan: StreetsPlan = new StreetsPlan();
+  /** Compact or Enlarged; each size keeps its own plan for the session, so its addresses stay put. */
+  private size: CitySize = "compact";
+  private plans: { [size: string]: StreetsPlan } = {};
   private focus: ThinkingGlassesFocusView;
   private selectedPath: string = "";
   private figures: { [agentId: string]: ThinkingGlassesFigureView } = {};
@@ -194,10 +199,89 @@ export class ThinkingGlassesCityController {
     return this.plan;
   }
 
-  /** A fresh plan (new session); the open neighbourhood follows it. */
+  /** A fresh plan (new session) for each size; the open neighbourhood follows it. */
   private renewPlan(): void {
-    this.plan = new StreetsPlan();
+    this.plan = new StreetsPlan(this.size);
+    this.plans = {};
+    this.plans[this.size] = this.plan;
+    setActiveStreetsGrid(this.plan.getGrid());
     this.focus.setStreets(this.plan);
+  }
+
+  // ---------------------------------------------------------------- size
+
+  getCitySize(): CitySize {
+    return this.size;
+  }
+
+  getSizeProfile(): SizeProfile {
+    return sizeProfile(this.size);
+  }
+
+  /** Changes when the grid (and so the footprint) changes: Enlarged may grow it at the first layout. */
+  getGridId(): string {
+    return this.size + "|" + this.plan.getGrid().id;
+  }
+
+  /**
+   * Lay the city out for another size, once. Each size keeps its own plan for the
+   * session (addresses stay stable within a size; they may differ between sizes).
+   * State is untouched: agents, raised hands, questions and the open detail carry
+   * over; figures snap to their spots on the new plan. The caller (Main) scales and
+   * places CityRoot.
+   */
+  setCitySize(size: CitySize): void {
+    if (size === this.size) return;
+    this.size = size;
+    let plan = this.plans[size];
+    if (!plan) {
+      plan = new StreetsPlan(size);
+      this.plans[size] = plan;
+    }
+    this.plan = plan;
+    this.plan.sync(this.state.getDistricts());
+    setActiveStreetsGrid(this.plan.getGrid());
+    this.focus.setStreets(this.plan);
+    for (const id in this.views) this.views[id].destroy();
+    this.views = {};
+    this.groundKey = "";
+    this.allocator.reset();
+    this.syncDistricts();
+    const agents = this.state.getAgents();
+    for (let i = 0; i < agents.length; i++) this.syncAgent(agents[i].agentId, true);
+    this.decor.setTheme(activeTheme(), this.reducedEffects);
+    this.syncFocus();
+  }
+
+  /** The city's world scale right now (1 on the desk). */
+  private cityScale(): number {
+    if (!this.refs.cityRoot || isNull(this.refs.cityRoot)) return 1;
+    return this.refs.cityRoot.getTransform().getWorldScale().x;
+  }
+
+  /**
+   * World point for a floating card or panel anchored at city-local (x, z) whose
+   * height is given in Compact cm (e.g. CARD_BOTTOM_Y_CM). Compact: localToWorld.
+   * Enlarged: over (x, z), at reading height above the floor map (see CitySize).
+   */
+  uiPointWorld(local: vec3): vec3 {
+    const p = sizeProfile(this.size);
+    if (p.size === "compact") return this.localToWorld(local);
+    const base = this.localToWorld(new vec3(local.x, 0, local.z));
+    if (!this.refs.cityRoot || isNull(this.refs.cityRoot)) return base;
+    const up = this.refs.cityRoot.getTransform().getWorldRotation().multiplyVec3(vec3.up());
+    return base.add(up.uniformScale(uiHeightWorld(local.y, p)));
+  }
+
+  /** City-local (x, z) of a point given in Compact city-local cm beside the desk city (stands, pedestal). */
+  compactAnchorToLocal(compactLocal: vec3): vec3 {
+    const xz = remapCompactXZ(compactLocal.x, compactLocal.z, cityFootprint(), sizeProfile(this.size));
+    return new vec3(xz.x, compactLocal.y, xz.z);
+  }
+
+  /** World point of a side panel anchored in Compact city-local cm (the board stand, the settings card). */
+  sideAnchorWorld(compactLocal: vec3): vec3 {
+    return this.uiPointWorld(this.compactAnchorToLocal(compactLocal));
   }
 
   /** Bring the plan in line with state; rebuild districts whose blocks or buildings changed. */
@@ -276,11 +360,13 @@ export class ThinkingGlassesCityController {
     const figure = this.getFigure(agentId);
     if (!figure || isNull(figure.root)) return this.localToWorld(parentSpotLocal());
     const top = figure.getTopWorldPosition();
-    let y = top.y + CHIP_GAP_CM;
+    // Gaps are city cm: on the floor city they grow with it.
+    const k = this.cityScale();
+    let y = top.y + CHIP_GAP_CM * k;
     const agent = this.state.getAgent(agentId);
     const view = agent ? this.views[agent.building] : null;
     const label = agent && view ? this.getDistrictLabelLocal(agent.building) : null;
-    if (label) y = Math.max(y, this.localToWorld(label).y + CHIP_ABOVE_PLATE_CM);
+    if (label) y = Math.max(y, this.localToWorld(label).y + CHIP_ABOVE_PLATE_CM * k);
     return new vec3(top.x, y, top.z);
   }
 
@@ -320,7 +406,7 @@ export class ThinkingGlassesCityController {
     if (!d || !f) return null;
     const cell = this.plan.getCell(d.id, f.path);
     if (!cell) return null;
-    const s = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD);
+    const s = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD, this.plan.getGrid().buildingScale);
     return new vec3(cell.x, PAD_TOP + s.roofY + 0.06, cell.z);
   }
 
@@ -331,12 +417,13 @@ export class ThinkingGlassesCityController {
     if (!d || !view) return null;
     const b = this.plan.getBounds(d.id);
     if (!b) return null;
-    const front = STREET_BLOCKS[this.plan.getFrontBlock(d.id)];
+    const grid = this.plan.getGrid();
+    const front = grid.blocks[this.plan.getFrontBlock(d.id)];
     const zFront = front.z + front.d / 2;
     // The plate floats over the head of a worker standing on the district's tallest
     // roof, so a worker never hides its own district's name. Plates of the back rows
     // float a little higher still: a hand ray is flatter than the line of sight.
-    const lift = zFront < -3 ? 1.3 : 0;
+    const lift = zFront < -grid.cityD * 0.12 ? 1.3 : 0;
     return new vec3(front.x, PAD_TOP + view.getTallest() + PLATE_OVER_ROOF_CM + lift, zFront - 1.2);
   }
 
@@ -344,7 +431,8 @@ export class ThinkingGlassesCityController {
   getCardBottomLocal(districtId: string): vec3 {
     const lot = this.state.getDistrictLot(districtId);
     const b = lot >= 0 ? this.plan.getBounds(districtId) : null;
-    if (!b) return new vec3(STREETS_SQUARE.x, CARD_BOTTOM_Y_CM, STREETS_SQUARE.z);
+    const sq = this.plan.getGrid().square;
+    if (!b) return new vec3(sq.x, CARD_BOTTOM_Y_CM, sq.z);
     return new vec3((b.x0 + b.x1) / 2, CARD_BOTTOM_Y_CM, (b.z0 + b.z1) / 2);
   }
 
@@ -401,13 +489,15 @@ export class ThinkingGlassesCityController {
 
   /** Paving, streets, the square, and open land on every block without a district. */
   private syncGround(): void {
+    // The plan picks its grid at the first layout (Enlarged may grow it): the helpers follow.
+    setActiveStreetsGrid(this.plan.getGrid());
     const key = this.plan.getGroundKey();
     if (key === this.groundKey && this.groundObject && !isNull(this.groundObject)) return;
     this.groundKey = key;
     if (this.groundObject && !isNull(this.groundObject)) this.groundObject.destroy();
     this.groundObject = makeChild(this.refs.cityRoot, RuntimeNames.ground);
     const streets = new MeshPart();
-    buildStreetsGround(streets, this.plan.getOpenBlocks());
+    buildStreetsGround(streets, this.plan.getGrid(), this.plan.getOpenBlocks());
     streets.attachTo(this.groundObject, this.refs.material);
   }
 
@@ -466,7 +556,7 @@ export class ThinkingGlassesCityController {
         const s = streetsSquareSpot(index);
         return new vec3(s.x, 0, s.z);
       }
-      const b = STREET_BLOCKS[block];
+      const b = plan.getGrid().blocks[block];
       const o = STREETS_STREET_OFFSETS[index % 6];
       return new vec3(b.x + o[0], 0, b.z + b.d / 2 + o[1] + Math.floor(index / 6) * 0.3);
     });

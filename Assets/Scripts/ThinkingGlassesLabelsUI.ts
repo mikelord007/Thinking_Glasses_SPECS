@@ -129,6 +129,7 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
   private tagPoseSet: boolean = false
   private tagCenter: vec3 = vec3.zero()
   private tagLookAt: vec3 = vec3.zero()
+  private uiScale: number = 1
 
   // ─── Widgets ──────────────────────────────────────────────────────────────
   private labelPanels: (SceneObject | null)[] = [null, null, null]
@@ -214,6 +215,21 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     this.applyTagPose()
   }
 
+  /**
+   * Size of the district name plates and the interior tag (1 = as designed for
+   * the desk city; larger for the floor city, read from ~2 m). Applied now and at
+   * every later pose.
+   */
+  public setUiScale(scale: number): void {
+    this.uiScale = scale > 0 ? scale : 1
+    this.renderDistrictLabels()
+    this.applyTagPose()
+  }
+
+  public getUiScale(): number {
+    return this.uiScale
+  }
+
   public hideInteriorTag(): void {
     this.tagVisible = false
     this.render()
@@ -292,6 +308,7 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
       slot.id = item.id
       slot.text.text = item.name.indexOf("/") >= 0 ? this.truncateLeft(item.name, DISTRICT_MAX_CHARS) : this.truncateRight(item.name, DISTRICT_MAX_CHARS)
       const tr = slot.root.getTransform()
+      tr.setWorldScale(new vec3(this.uiScale, this.uiScale, this.uiScale))
       tr.setWorldPosition(item.world)
       // Face the viewer fully (pitch too): seen from a seat the plates are looked down on.
       const dir = this.districtLookAt.sub(item.world)
@@ -444,6 +461,7 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     }
     if (!root) return
     const tr = root.getTransform()
+    tr.setWorldScale(new vec3(this.uiScale, this.uiScale, this.uiScale))
     tr.setWorldPosition(this.tagCenter)
     // Yaw only: flatten the direction before lookAt so the tag stays upright.
     const dir = new vec3(this.tagLookAt.x - this.tagCenter.x, 0, this.tagLookAt.z - this.tagCenter.z)

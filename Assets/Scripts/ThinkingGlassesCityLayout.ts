@@ -11,8 +11,26 @@
  * Must not: read or write the scene, or hold domain state.
  */
 
+/** Footprint of the Compact (desk) city. The Enlarged (floor) city is larger: use cityFootprint(). */
 export const CITY_W = 35;
 export const CITY_D = 25;
+
+let footprintW = CITY_W;
+let footprintD = CITY_D;
+
+/**
+ * CityRoot-local footprint of the city as it is laid out now (Compact: 35 x 25;
+ * Enlarged: the chosen floor grid). Kept in step by the streets layout
+ * (setActiveStreetsGrid); things standing beside the city read it.
+ */
+export function cityFootprint(): { w: number; d: number } {
+  return { w: footprintW, d: footprintD };
+}
+
+export function setCityFootprint(w: number, d: number): void {
+  footprintW = w;
+  footprintD = d;
+}
 /** Top of a district's pad above the paving; buildings stand on it. */
 export const PAD_TOP = 0.2;
 

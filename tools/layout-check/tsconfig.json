@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "es2021",
+    "module": "commonjs",
+    "lib": ["es2021"],
+    "outDir": "out",
+    "rootDir": "../../Assets/Scripts",
+    "skipLibCheck": true,
+    "types": [],
+    "noEmitOnError": false
+  },
+  "files": [
+    "../../Assets/Scripts/ThinkingGlassesStreetsLayout.ts",
+    "../../Assets/Scripts/ThinkingGlassesCitySize.ts",
+    "shim.d.ts"
+  ]
+}

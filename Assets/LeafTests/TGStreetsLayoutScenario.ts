@@ -12,7 +12,7 @@ import {expect} from "Leaf.lspkg/Utils/common/Expect"
 import {findSceneObjectByName, sleep, waitUntil} from "Leaf.lspkg/Utils/common/Utils"
 import {TGInteractor, bubbleObject, fmt, getMain, waitFiguresSettled, waitForMainStarted} from "./ThinkingGlassesLeafHelpers"
 import {SKYLINE_MAX_CM} from "../Scripts/ThinkingGlassesCityLayout"
-import {STREET_BLOCKS, StreetRect, streetRoads, streetShape} from "../Scripts/ThinkingGlassesStreetsLayout"
+import {StreetRect, streetRoads, streetShape} from "../Scripts/ThinkingGlassesStreetsLayout"
 
 interface File {
   path: string
@@ -77,7 +77,7 @@ export class TGStreetsLayoutScenario extends Scenario {
         const r = {x: cell.x, z: cell.z, w: 2 * s.levels[0].hw, d: 2 * s.levels[0].hd}
         for (const road of roads) expect(overlaps(r, road), `${label}: ${a.file.path} ${fmt(new vec3(r.x, 0, r.z))} stands on a road`).toBe(false)
         // ...and inside one of its own district's blocks.
-        const block = STREET_BLOCKS[parseInt(p.getAddress(a.district, a.file.path).split(":")[0])]
+        const block = p.getGrid().blocks[parseInt(p.getAddress(a.district, a.file.path).split(":")[0])]
         expect(p.getBlocks(a.district).indexOf(block.index) >= 0, `${label}: ${a.file.path} is on its own district's block`).toBe(true)
         expect(Math.abs(r.x - block.x) * 2 <= block.w - r.w && Math.abs(r.z - block.z) * 2 <= block.d - r.d, `${label}: ${a.file.path} inside its block`).toBe(true)
         feet.push({r: r, who: a.file.path})

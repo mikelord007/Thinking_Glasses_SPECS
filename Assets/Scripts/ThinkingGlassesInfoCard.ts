@@ -116,6 +116,13 @@ export interface InfoCardOptions {
   field?: {placeholder: string}
   /** Most lines one text row wraps onto (default 3); longer text is cut at the last line. */
   rowLines?: number
+  /**
+   * Default true: the card is posed from the city and is drawn at
+   * ThinkingGlassesInfoCard.cityUiScale (1 with the desk city, larger with the
+   * floor city). Pass false for a card that is not anchored to the city
+   * (e.g. a head-locked menu).
+   */
+  citySized?: boolean
 }
 
 /** Inset of everything from the card's sides, top and bottom edges. */
@@ -142,6 +149,9 @@ const TEXT_SECONDARY = new vec4(0.78, 0.87, 1.0, 1)
 const ACCENT_AMBER = new vec4(1.0, 0.78, 0.35, 1)
 
 export class ThinkingGlassesInfoCard {
+  /** Size of every city-sized card, applied at its next setPose (Main sets it per city size). */
+  static cityUiScale = 1
+
   onButton: ((id: string) => void) | null = null
   onClose: (() => void) | null = null
   /** The picture was pinched at (u, v), both 0..1, v up. */
@@ -158,6 +168,7 @@ export class ThinkingGlassesInfoCard {
   private readonly maxButtons: number
   private readonly maxHeight: number
   private readonly viewDistance: number
+  private readonly citySized: boolean
 
   private open = false
   private content: InfoContent = {title: "", rows: []}
@@ -207,6 +218,7 @@ export class ThinkingGlassesInfoCard {
     this.rowLines = Math.max(1, opts.rowLines ?? 3)
     this.maxButtons = Math.max(0, opts.buttons)
     this.viewDistance = opts.viewDistanceCm ?? 80
+    this.citySized = opts.citySized !== false
     this.rowEm = roleSize("Caption", this.viewDistance) / 43.886
     const tallRows: number[] = []
     for (let i = 0; i < this.maxRows; i++) tallRows.push(rowHeight(this.rowLines))
@@ -448,7 +460,10 @@ export class ThinkingGlassesInfoCard {
       const up = Math.abs(dir.dot(vec3.up())) > 0.999 ? vec3.forward() : vec3.up()
       rotation = quat.lookAt(dir, up)
     }
-    const center = bottomCenterWorld.add(rotation.multiplyVec3(vec3.up()).uniformScale(this.currentHeight() - this.maxHeight / 2))
+    // City-sized cards grow with the floor city so they read from standing distance.
+    const k = this.citySized ? ThinkingGlassesInfoCard.cityUiScale : 1
+    transform.setWorldScale(new vec3(k, k, k))
+    const center = bottomCenterWorld.add(rotation.multiplyVec3(vec3.up()).uniformScale((this.currentHeight() - this.maxHeight / 2) * k))
     transform.setWorldRotation(rotation)
     transform.setWorldPosition(center)
   }
@@ -535,9 +550,9 @@ export class ThinkingGlassesInfoCard {
     }
   }
 
-  /** Height (cm) of the card as currently shown. */
+  /** Height (world cm) of the card as currently shown, with the city size's scale when city-sized. */
   getHeightCm(): number {
-    return this.currentHeight()
+    return this.currentHeight() * (this.citySized ? ThinkingGlassesInfoCard.cityUiScale : 1)
   }
 
   private currentHeight(): number {

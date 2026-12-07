@@ -25,6 +25,7 @@
 import { CanvasController } from "UIKit.lspkg/Scripts/Utility/CanvasController";
 import { FlexAlign, FlexJustify, applyTextRole, contentHost, dynamicText, flexColumn, makeCardRect, obj } from "./UIKitHelpers";
 import { MeshPart, Palette, RGBA, makeChild, sphereProfile, torusProfile, roundedCylinderProfile, mixColor } from "./Meshes/MeshKit";
+import { cityFootprint } from "./ThinkingGlassesCityLayout";
 
 export type ExitOutcome = "success" | "failed" | "cancelled";
 export type SoundMode = "all" | "requests" | "mute";
@@ -496,8 +497,10 @@ export class ThinkingGlassesEffects {
 
   private rainCity(fxName: string, remote: string): Fx {
     return this.rain(fxName, remote, CLONE_DROPS, CLONE_PERIOD, CLONE_WINDOW, () => {
-      const x = (Math.random() * 2 - 1) * CITY_HALF_X;
-      const z = (Math.random() * 2 - 1) * CITY_HALF_Z;
+      // Over the whole city, Compact or Enlarged (Compact: 16 x 11.5 half-extents, as before).
+      const fp = cityFootprint();
+      const x = (Math.random() * 2 - 1) * (fp.w / 2 - (17.5 - CITY_HALF_X));
+      const z = (Math.random() * 2 - 1) * (fp.d / 2 - (12.5 - CITY_HALF_Z));
       return [new vec3(x, 20, z), new vec3(x, 0.3, z)];
     });
   }

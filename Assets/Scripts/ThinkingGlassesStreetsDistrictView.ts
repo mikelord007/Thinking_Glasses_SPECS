@@ -20,7 +20,7 @@ import { MeshPart, Palette, makeChild } from "./Meshes/MeshKit";
 import { addDistrictFrame, addStreetsDistrict } from "./Meshes/StreetsBuilder";
 import { DistrictState } from "./ThinkingGlassesCityState";
 import { PAD_TOP, SKYLINE_MAX_CM } from "./ThinkingGlassesCityLayout";
-import { STREET_BLOCKS, StreetsPlan, streetShape } from "./ThinkingGlassesStreetsLayout";
+import { StreetsPlan, streetShape } from "./ThinkingGlassesStreetsLayout";
 import { RuntimeNames, districtName } from "./ThinkingGlassesSceneContracts";
 
 const BEAM_HEIGHT_CM = 9;
@@ -82,19 +82,20 @@ export class ThinkingGlassesStreetsDistrictView {
       this.rebuildFrame(d.id);
     }
     // Each block's pinch target is as tall as that block's own skyline.
+    const grid = this.plan.getGrid();
     const perBlock: { [block: number]: number } = {};
     for (let i = 0; i < d.files.length; i++) {
       const f = d.files[i];
       const cell = this.plan.getCell(d.id, f.path);
       if (!cell) continue;
       const block = parseInt(this.plan.getAddress(d.id, f.path).split(":")[0]);
-      const h = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD).roofY;
+      const h = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD, grid.buildingScale).roofY;
       perBlock[block] = Math.max(perBlock[block] || 0, h);
     }
     for (let i = 0; i < this.picks.length; i++) {
       const p = this.picks[i];
-      const b = STREET_BLOCKS[p.block];
-      const h = Math.max(PICK_MIN_HEIGHT_CM, Math.min(SKYLINE_MAX_CM, (perBlock[p.block] || 0) + 0.3));
+      const b = grid.blocks[p.block];
+      const h = Math.max(PICK_MIN_HEIGHT_CM, Math.min(SKYLINE_MAX_CM * grid.buildingScale, (perBlock[p.block] || 0) + 0.3));
       p.shape.size = new vec3(b.w, h, b.d);
       p.object.getTransform().setLocalPosition(new vec3(b.x, h / 2, b.z));
     }
@@ -103,7 +104,7 @@ export class ThinkingGlassesStreetsDistrictView {
     if (active && pulse) {
       let file = null;
       for (let i = 0; i < d.files.length; i++) if (d.files[i].path === d.activeFile) file = d.files[i];
-      const shape = file ? streetShape(file.path, file.tier, file.lines, active.cellW, active.cellD) : null;
+      const shape = file ? streetShape(file.path, file.tier, file.lines, active.cellW, active.cellD, this.plan.getGrid().buildingScale) : null;
       if (shape) {
         const w = Math.max(0.45, shape.levels[0].hw * 1.2);
         const t = this.beam.getTransform();

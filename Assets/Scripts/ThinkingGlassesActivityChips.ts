@@ -154,11 +154,13 @@ export class ThinkingGlassesActivityChips {
       if (dir.length > 0.0001) tr.setWorldRotation(quat.lookAt(dir.normalize(), vec3.up()));
 
       // Connector: a thin post from the figure's head up to the chip's lower edge.
-      const top = chip.anchor.y - (CHIP_H / 2) * chip.scale;
+      // The parent (BubblesRoot, inside CityRoot) may be scaled (the floor city): lengths are world cm.
+      const k = isNull(this.parent) ? 1 : Math.max(1e-4, this.parent.getTransform().getWorldScale().y);
+      const top = chip.anchor.y - (CHIP_H / 2) * chip.scale * k;
       const length = Math.max(0.05, top - chip.foot.y);
       const ct = chip.connector.getTransform();
       ct.setWorldPosition(new vec3(chip.foot.x, chip.foot.y + length / 2, chip.foot.z));
-      ct.setLocalScale(new vec3(1, length, 1));
+      ct.setLocalScale(new vec3(1, length / k, 1));
     }
   }
 

@@ -162,6 +162,16 @@ export class ThinkingGlassesGitRailway {
     this.setSelected(keep && this.findStation(keep) ? keep : "");
   }
 
+  /**
+   * The city's depth (CityRoot-local cm; 25 on the desk). The line keeps the same
+   * distance behind the back edge on a deeper (Enlarged) city; it grows with
+   * CityRoot's scale like everything else under it.
+   */
+  setCityDepth(depthCm: number): void {
+    if (isNull(this.root)) return;
+    this.root.getTransform().setLocalPosition(new vec3(0, ELEVATION_CM, -(depthCm - CITY_D) / 2));
+  }
+
   setVisible(visible: boolean): void {
     if (!isNull(this.root)) this.root.enabled = visible;
   }

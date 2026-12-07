@@ -24,7 +24,7 @@ import {
   toCityLocal,
   waitFiguresSettled,
 } from "./ThinkingGlassesLeafHelpers"
-import {STREET_BLOCKS, parentSpotLocal} from "../Scripts/ThinkingGlassesStreetsLayout"
+import {parentSpotLocal} from "../Scripts/ThinkingGlassesStreetsLayout"
 
 const BUILDING_NAMES = ["Web", "API", "Tests"]
 
@@ -61,14 +61,14 @@ export class TGReadCityScenario extends Scenario {
       const blocks = plan.getBlocks(BUILDINGS[i])
       if (blocks.length === 0) return `${BUILDINGS[i]} has no blocks`
       const onOwnBlock = blocks.some((b) => {
-        const r = STREET_BLOCKS[b]
+        const r = plan.getGrid().blocks[b]
         return Math.abs(local.x - r.x) <= r.w / 2 + 0.1 && Math.abs(local.z - r.z) <= r.d / 2 + 0.1
       })
       if (!onOwnBlock) return `${WORKERS[i]} at ${fmt(local)} is not on a block of ${BUILDINGS[i]} (${blocks.join(",")})`
       const others = BUILDINGS.filter((id) => id !== BUILDINGS[i])
       for (const other of others) {
         if (plan.getBlocks(other).some((b) => {
-          const r = STREET_BLOCKS[b]
+          const r = plan.getGrid().blocks[b]
           return Math.abs(local.x - r.x) <= r.w / 2 && Math.abs(local.z - r.z) <= r.d / 2
         })) return `${WORKERS[i]} at ${fmt(local)} stands on ${other}'s land`
       }

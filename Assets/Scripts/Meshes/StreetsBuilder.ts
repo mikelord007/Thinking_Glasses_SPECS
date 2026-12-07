@@ -15,11 +15,8 @@
 
 import { MeshPart, Palette, RGBA, mixColor, roundedCylinderProfile, sphereProfile } from "./MeshKit";
 import { addBuilding, addCentrepiece, addPlotMarker, addTree, roofColor } from "./CityBuilder";
-import { CITY_D, CITY_W, PAD_TOP } from "../ThinkingGlassesCityLayout";
-import {
-  AVENUE_W, AVENUE_X, BOULEVARD_W, BOULEVARD_Z, OpenKind, RING_W, STREETS_SQUARE, STREET_BLOCKS, StreetRect,
-  StreetsPlan, VERGE_W, streetShape,
-} from "../ThinkingGlassesStreetsLayout";
+import { PAD_TOP } from "../ThinkingGlassesCityLayout";
+import { OpenKind, StreetRect, StreetsGrid, StreetsPlan, streetShape } from "../ThinkingGlassesStreetsLayout";
 import { DistrictState } from "../ThinkingGlassesCityState";
 import { activeTheme } from "../ThinkingGlassesTheme";
 
@@ -50,15 +47,19 @@ const LIGHT_H = 1.7;
 
 // ---- Ground ----------------------------------------------------------------------
 
-export function buildStreetsGround(part: MeshPart, open: { block: number; kind: OpenKind }[]): void {
+export function buildStreetsGround(part: MeshPart, grid: StreetsGrid, open: { block: number; kind: OpenKind }[]): void {
   const theme = activeTheme();
   const g = theme.ground;
-  const W = CITY_W / 2, D = CITY_D / 2;
+  const W = grid.cityW / 2, D = grid.cityD / 2;
+  const VERGE_W = grid.vergeW, RING_W = grid.ringW;
+  const AVENUE_X = grid.avenueX, AVENUE_W = grid.avenueW;
+  const BOULEVARD_Z = grid.boulevardZ, BOULEVARD_W = grid.boulevardW;
+  const enlarged = grid.buildingScale > 1;
 
   // Paving slab: every road is the slab showing between blocks.
   part.box(0, -0.5, 0, W, 0.5, D, g.street);
 
-  // The green verge around the city with a pale kerb where it meets the desk.
+  // The green verge around the city with a pale kerb where it meets the desk (or floor).
   const vh = 0.07;
   part.box(0, vh, -D + VERGE_W / 2, W, vh, VERGE_W / 2, g.park);
   part.box(0, vh, D - VERGE_W / 2, W, vh, VERGE_W / 2, g.park);
@@ -69,12 +70,24 @@ export function buildStreetsGround(part: MeshPart, open: { block: number; kind: 
   part.box(0, 0.1, D - k, W, 0.1, k, g.kerb);
   part.box(-W + k, 0.1, 0, k, 0.1, D, g.kerb);
   part.box(W - k, 0.1, 0, k, 0.1, D, g.kerb);
-  // A low hedge along the back and the sides (the front stays open toward the seat).
+  // A low hedge along the back and the sides (the front stays open toward the viewer).
+  // On the wide Enlarged verge it runs along the outer edge, leaving a strip of open grass.
   const hedge = mixColor(g.tree, g.park, 0.3);
-  for (let x = -W + 0.9; x <= W - 0.9; x += 1.45) part.lathe(sphereProfile(0.24, 3), 6, hedge, x, 0.2, -D + VERGE_W / 2);
+  const hedgeIn = enlarged ? 0.55 : VERGE_W / 2;
+  for (let x = -W + 0.9; x <= W - 0.9; x += 1.45) part.lathe(sphereProfile(0.24, 3), 6, hedge, x, 0.2, -D + hedgeIn);
   for (let z = -D + 2.2; z <= D - 1.6; z += 1.45) {
-    part.lathe(sphereProfile(0.24, 3), 6, hedge, -W + VERGE_W / 2, 0.2, z);
-    part.lathe(sphereProfile(0.24, 3), 6, hedge, W - VERGE_W / 2, 0.2, z);
+    part.lathe(sphereProfile(0.24, 3), 6, hedge, -W + hedgeIn, 0.2, z);
+    part.lathe(sphereProfile(0.24, 3), 6, hedge, W - hedgeIn, 0.2, z);
+  }
+  if (enlarged) {
+    // A few small clumps of trees on the wide margin (back corners, one front side), not a row.
+    const clumps = [[-W + VERGE_W * 0.6, -D + VERGE_W * 0.6], [W - VERGE_W * 0.6, -D + VERGE_W * 0.6], [W - VERGE_W * 0.6, D * 0.35]];
+    for (let i = 0; i < clumps.length; i++) {
+      const cx = clumps[i][0], cz = clumps[i][1];
+      addTreeAt(part, cx, cz, 0.14);
+      addTreeAt(part, cx + 0.75, cz + 0.35, 0.14);
+      addTreeAt(part, cx + 0.2, cz + 0.95, 0.14);
+    }
   }
 
   // Lane dashes: the ring road and the main avenue.
@@ -83,13 +96,13 @@ export function buildStreetsGround(part: MeshPart, open: { block: number; kind: 
   const ringX0 = -W + VERGE_W + RING_W / 2, ringX1 = W - VERGE_W - RING_W / 2;
   for (let x = ringX0 + 0.8; x < ringX1 - 0.6; x += 1.4) {
     part.box(x, dashH, ringZ0, 0.3, dashH, 0.04, g.dash);
-    if (Math.abs(x) > STREETS_SQUARE.w / 2 + 0.3) part.box(x, dashH, ringZ1, 0.3, dashH, 0.04, g.dash);
+    if (Math.abs(x) > grid.square.w / 2 + 0.3) part.box(x, dashH, ringZ1, 0.3, dashH, 0.04, g.dash);
   }
   for (let z = ringZ0 + 0.8; z < ringZ1 - 0.6; z += 1.4) {
     part.box(ringX0, dashH, z, 0.04, dashH, 0.3, g.dash);
     part.box(ringX1, dashH, z, 0.04, dashH, 0.3, g.dash);
   }
-  const squareBack = STREETS_SQUARE.z - STREETS_SQUARE.d / 2;
+  const squareBack = grid.square.z - grid.square.d / 2;
   for (let z = ringZ0 + 0.9; z < squareBack - 1.2; z += 1.2) {
     if (Math.abs(z - BOULEVARD_Z) < BOULEVARD_W / 2 + 0.2) continue;
     part.box(AVENUE_X, dashH, z, 0.06, dashH, 0.34, g.dash);
@@ -99,16 +112,21 @@ export function buildStreetsGround(part: MeshPart, open: { block: number; kind: 
   addZebra(part, AVENUE_X, BOULEVARD_Z - BOULEVARD_W / 2 - 0.3, AVENUE_W, g.dash);
   addZebra(part, AVENUE_X, BOULEVARD_Z + BOULEVARD_W / 2 + 0.3, AVENUE_W, g.dash);
 
-  // The boulevard's planted median: a strip of grass with evenly spaced trees.
-  for (let c = 0; c < 6; c++) {
-    const b = STREET_BLOCKS[c];
+  // The boulevard's planted median: a strip of grass; Compact has evenly spaced trees,
+  // Enlarged only a clump of three near each end (sparse, not one per gap).
+  for (let c = 0; c < grid.cols; c++) {
+    const b = grid.blocks[grid.blockAt(c, 0)];
     part.box(b.x, 0.06, BOULEVARD_Z, b.w / 2, 0.06, 0.2, g.park);
-    for (let t = -1; t <= 1; t += 2) addTreeAt(part, b.x + t * 1.1, BOULEVARD_Z, 0.06);
+    if (!enlarged) {
+      for (let t = -1; t <= 1; t += 2) addTreeAt(part, b.x + t * 1.1, BOULEVARD_Z, 0.06);
+    } else if (c === 1 || c === grid.cols - 2) {
+      for (let t = -1; t <= 1; t++) addTreeAt(part, b.x + t * 0.9, BOULEVARD_Z, 0.06);
+    }
   }
 
   // Street lights along both sides of the avenue, all the same size.
-  for (let r = 0; r < 3; r++) {
-    const z = STREET_BLOCKS[r * 6 + 2].z;
+  for (let r = 0; r < grid.rows - 1; r++) {
+    const z = grid.blocks[grid.blockAt(grid.avenueGap, r)].z;
     for (let side = -1; side <= 1; side += 2) {
       const x = AVENUE_X + side * (AVENUE_W / 2 + 0.14);
       addStreetLight(part, x, z - 1.3, -side);
@@ -117,14 +135,14 @@ export function buildStreetsGround(part: MeshPart, open: { block: number; kind: 
   }
 
   // Town square: a plaza with an inlay, the centrepiece and a light at each corner.
-  const s = STREETS_SQUARE;
+  const s = grid.square;
   part.box(s.x, 0.06, s.z, s.w / 2, 0.06, s.d / 2, g.plaza);
   part.box(s.x, 0.13, s.z, s.w / 2 - 0.9, 0.01, s.d / 2 - 0.8, g.plazaInlay);
   addCentrepiece(part, s.x, s.z - s.d / 2 + 1.15);
   addStreetLight(part, s.x - s.w / 2 + 0.25, s.z - s.d / 2 + 0.25, 1);
   addStreetLight(part, s.x + s.w / 2 - 0.25, s.z - s.d / 2 + 0.25, -1);
 
-  for (let i = 0; i < open.length; i++) addOpenBlock(part, open[i].block, open[i].kind);
+  for (let i = 0; i < open.length; i++) addOpenBlock(part, grid.blocks[open[i].block], open[i].kind);
 }
 
 function addZebra(part: MeshPart, x: number, z: number, width: number, c: RGBA): void {
@@ -156,8 +174,7 @@ function addLawnBase(part: MeshPart, b: StreetRect): void {
   part.box(b.x, LAWN_TOP / 2, b.z, b.w / 2 - 0.14, LAWN_TOP / 2, b.d / 2 - 0.14, g.park);
 }
 
-function addOpenBlock(part: MeshPart, block: number, kind: OpenKind): void {
-  const b = STREET_BLOCKS[block];
+function addOpenBlock(part: MeshPart, b: StreetRect, kind: OpenKind): void {
   const g = activeTheme().ground;
   addLawnBase(part, b);
   const y = LAWN_TOP;
@@ -241,7 +258,7 @@ export function addStreetsDistrict(part: MeshPart, plan: StreetsPlan, d: Distric
     const f = d.files[i];
     const cell = plan.getCell(d.id, f.path);
     if (!cell) continue;
-    const shape = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD);
+    const shape = streetShape(f.path, f.tier, f.lines, cell.cellW, cell.cellD, plan.getGrid().buildingScale);
     const glow = d.activeFile !== "" && f.path === d.activeFile;
     if (glow) addPlotMarker(part, cell.x, cell.z, cell.cellW, cell.cellD);
     addBuilding(part, cell.x, cell.z, shape, roofColor(f.name), glow, { tint: hue, tintAmount: 0.38, simple: simple });
@@ -259,7 +276,7 @@ export function addDistrictPads(part: MeshPart, plan: StreetsPlan, districtId: s
   const blocks = plan.getBlocks(districtId);
   const yard = mixColor(hue, Palette.white, 0.5);
   for (let i = 0; i < blocks.length; i++) {
-    const b = STREET_BLOCKS[blocks[i]];
+    const b = plan.getGrid().blocks[blocks[i]];
     part.box(b.x - ox, 0.05, b.z - oz, b.w / 2, 0.05, b.d / 2, g.kerb);
     part.box(b.x - ox, PAD_TOP / 2, b.z - oz, b.w / 2 - 0.08, PAD_TOP / 2, b.d / 2 - 0.08, hue);
     part.box(b.x - ox, PAD_TOP + 0.006, b.z - oz, b.w / 2 - 0.3, 0.006, b.d / 2 - 0.3, yard);
@@ -271,7 +288,7 @@ export function addDistrictFrame(part: MeshPart, plan: StreetsPlan, districtId: 
   const blocks = plan.getBlocks(districtId);
   const t = 0.14, y = PAD_TOP + 0.05, hy = 0.05;
   for (let i = 0; i < blocks.length; i++) {
-    const b = STREET_BLOCKS[blocks[i]];
+    const b = plan.getGrid().blocks[blocks[i]];
     const x = b.x - ox, z = b.z - oz, hw = b.w / 2, hd = b.d / 2;
     part.box(x, y, z + hd - t / 2, hw, hy, t / 2, Palette.amberGlow);
     part.box(x, y, z - hd + t / 2, hw, hy, t / 2, Palette.amberGlow);

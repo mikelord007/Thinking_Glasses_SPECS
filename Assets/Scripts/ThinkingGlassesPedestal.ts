@@ -109,6 +109,7 @@ export class ThinkingGlassesPedestal {
   private plate: ThinkingGlassesInfoCard;
   private open: boolean = false;
   private angle: number = 0;
+  private local: vec3 = PEDESTAL_LOCAL;
 
   private remoteMedia: RemoteMediaModule = require("LensStudio:RemoteMediaModule");
   private internet: InternetModule = require("LensStudio:InternetModule");
@@ -209,6 +210,22 @@ export class ThinkingGlassesPedestal {
     if (opening) this.posePlate();
   }
 
+  /**
+   * The city's width (CityRoot-local cm; 35 on the desk): the plinth keeps the
+   * same distance right of the right edge. Re-poses the open plate (the city may
+   * also have moved).
+   */
+  setCityWidth(widthCm: number): void {
+    this.local = new vec3(widthCm / 2 + 4.5, PEDESTAL_LOCAL.y, PEDESTAL_LOCAL.z);
+    this.root.getTransform().setLocalPosition(this.local);
+    if (this.open) this.posePlate();
+  }
+
+  /** Where the plinth stands, CityRoot-local (test surface). */
+  getLocalPosition(): vec3 {
+    return this.local;
+  }
+
   isOpen(): boolean {
     return this.open;
   }
@@ -254,7 +271,7 @@ export class ThinkingGlassesPedestal {
   private plateRise: number = 0;
 
   private posePlate(): void {
-    const at = PEDESTAL_LOCAL.add(PLATE_OFFSET).add(new vec3(0, this.plateRise, 0));
+    const at = this.local.add(PLATE_OFFSET).add(new vec3(0, this.plateRise, 0));
     this.plate.setPose(this.deps.toWorld(at), this.deps.camera.getTransform().getWorldPosition());
   }
 
