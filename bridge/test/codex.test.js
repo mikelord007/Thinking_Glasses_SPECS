@@ -1,6 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
+const fs = require("fs");
+const os = require("os");
+
+process.env.TG_CITY_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tg-cache-"));
+
 const { City } = require("../lib/city");
 const { CodexAdapter } = require("../lib/codex");
 
@@ -25,13 +30,18 @@ test("codex: a sub-agent announced on the parent thread becomes one worker", () 
   assert.deepEqual(spawns.map((e) => [e.agentId, e.label]), [["child", "Worker"]]);
 });
 
-test("codex: a child's file change puts it at the building that owns the file", () => {
+test("codex: a child's file change puts it in the district that owns the file", () => {
   const { adapter, events } = makeAdapter();
   adapter._onNotification("item/started", { threadId: "root", item: { type: "subAgentActivity", kind: "started", agentThreadId: "child", agentPath: "/root/worker" } });
   adapter._onNotification("item/started", { threadId: "child", item: { type: "fileChange", changes: [{ path: path.join(__dirname, "city.test.js") }] } });
   const edit = events.filter((e) => e.type === "agent_activity" && e.action === "edit").at(-1);
   assert.equal(edit.agentId, "child");
-  assert.equal(edit.file, "test/city.test.js");
+  assert.equal(edit.building, "test");
+  assert.equal(edit.file, "city.test.js");
+  assert.equal(edit.path, "test/city.test.js");
+  const start = events.find((e) => e.type === "session_start");
+  assert.equal(start.repo, "bridge");
+  assert.ok(start.districts.find((d) => d.id === "test").files.some((f) => f.path === "test/city.test.js"));
 });
 
 test("codex: a failed command never raises a hand", () => {

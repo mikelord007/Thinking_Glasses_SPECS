@@ -10,7 +10,8 @@
 const { spawn, execFile } = require("child_process");
 const http = require("http");
 const WebSocket = require("ws");
-const { deriveLandmarks, relativeToRepo, buildingFor } = require("./landmarks");
+const { Inventory, relativeToRepo } = require("./inventory");
+const { agentFile, agentFileDone } = require("./files");
 
 const PARENT = "parent";
 const MAX_LENS_OPTIONS = 2;
@@ -30,7 +31,7 @@ class CodexAdapter {
     this.threads = new Map(); // threadId -> {agentId, cwd}
     this.rootId = null;
     this.root = null;
-    this.landmarks = [];
+    this.inventory = null;
     this.requests = new Map(); // rpc request id -> {requestId, answeredByLens}
     this.awaitingResume = null;
     this.labelCounts = new Map();
@@ -151,10 +152,18 @@ class CodexAdapter {
     if (this.rootId) return;
     this.rootId = thread.id;
     this.root = thread.cwd || this.cwd || process.cwd();
-    this.landmarks = deriveLandmarks(this.root);
+    this.inventory = Inventory.for(this.root).scan();
     this.threads.set(thread.id, { agentId: PARENT });
-    this.log("bound to codex thread", thread.id, "repo", this.root, "landmarks", this.landmarks.map((l) => l.dir));
-    this.city.reset({ provider: "codex", sessionId: thread.id, task: this.prompt ? clip(this.prompt) : "", buildings: this.landmarks });
+    const districts = this.inventory.districts();
+    this.log("bound to codex thread", thread.id, "repo", this.root, "districts", districts.map((d) => `${d.id}:${d.files.length}`));
+    this.city.reset({
+      provider: "codex",
+      sessionId: thread.id,
+      task: this.prompt ? clip(this.prompt) : "",
+      repo: this.inventory.repoName,
+      districts,
+      root: this.inventory.root,
+    });
     this.city.spawn(PARENT, "parent", "Parent");
   }
 
@@ -223,11 +232,14 @@ class CodexAdapter {
       const item = p.item || {};
       this.log("codex item", method, item.type || "", agentId);
       if (process.env.TG_CODEX_DEBUG && /collab|subAgent|fileChange/.test(item.type || "")) this.log("codex raw item", JSON.stringify(item).slice(0, 900));
-      if (item.type === "fileChange" && method === "item/started") {
-        const change = (item.changes || [])[0];
-        const rel = change ? relativeToRepo(this.root, change.path) : null;
-        const building = rel ? buildingFor(this.landmarks, rel) : null;
-        this.city.activity(agentId, { building: building && building !== "square" ? building : agentId === PARENT ? "square" : null, action: "edit", file: rel });
+      if (item.type === "fileChange") {
+        const rels = (item.changes || []).map((c) => relativeToRepo(this.root, c && c.path));
+        if (method === "item/started") {
+          for (const rel of rels.slice(1)) if (rel) this.inventory.noteAgentEdit(rel);
+          agentFile(this.city, this.inventory, agentId, agentId === PARENT, rels[0] || null, "edit");
+        } else {
+          for (const rel of rels) agentFileDone(this.city, this.inventory, agentId, rel);
+        }
       } else if (item.type === "commandExecution" && method === "item/started") {
         const failed = false;
         this.city.activity(agentId, { action: "run", detail: clip(item.command), failed });

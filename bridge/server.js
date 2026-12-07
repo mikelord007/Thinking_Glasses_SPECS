@@ -6,10 +6,14 @@
 //   node server.js --provider codex [--codex-port 4500]
 //                  [--codex-cwd <repo> --codex-prompt "<task>" [--codex-plan]]
 //   node server.js --simulate                    scripted scenario over the Live transport
+//   node server.js --repo <path>                 show that repo's skyline with no agent attached,
+//                                                and report file changes on disk (file_touch)
+//   node server.js --print-inventory [<path>]    print the districts of a repo and exit
 //
 // Lens transport:   ws://127.0.0.1:<port>/        (primary)
 //                   GET /poll?since=<seq>, POST /answer   (HTTP fallback)
 // Provider inputs:  POST /hook/claude             (Claude Code http hooks)
+// Debugging:        GET /health, GET /city        (current session_start snapshot)
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -18,6 +22,8 @@ const { City } = require("./lib/city");
 const { ClaudeAdapter } = require("./lib/claude");
 const { CodexAdapter } = require("./lib/codex");
 const { runSimulation } = require("./lib/simulate");
+const { Inventory } = require("./lib/inventory");
+const { watchRepo } = require("./lib/files");
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -27,6 +33,18 @@ const opt = (name, fallback) => {
 };
 const PORT = Number(opt("--port", process.env.TG_BRIDGE_PORT || 8787));
 const HOST = "127.0.0.1";
+
+if (flag("--print-inventory")) {
+  const i = args.indexOf("--print-inventory");
+  const target = args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : opt("--repo", path.join(__dirname, ".."));
+  const s = new Inventory(target).summary();
+  console.log(`${s.repo}  (${s.root})  git=${s.git}  cache=${s.cache}`);
+  for (const d of s.districts) {
+    console.log(`  lot ${d.lot}  side ${String(d.side).padStart(2)}  files ${String(d.files).padStart(3)}  ${d.id.padEnd(28)} ${d.path || "(root)"}  "${d.name}"`);
+  }
+  console.log(`  total files: ${s.totalFiles} in ${s.districts.length} districts`);
+  process.exit(0);
+}
 
 const logDir = path.join(__dirname, "logs");
 fs.mkdirSync(logDir, { recursive: true });
@@ -69,10 +87,6 @@ function onLensMessage(msg, reply) {
     case "answer":
       city.answer(String(msg.requestId), String(msg.answer));
       break;
-    case "net_test_click":
-      // Networking self-test: acknowledge exactly what the Lens sent.
-      reply({ type: "net_test_ack", value: msg.value, receivedAt: new Date().toISOString() });
-      break;
     default:
       log("ignored lens message type", String(msg.type));
   }
@@ -97,6 +111,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/health") {
       return sendJson(res, 200, { ok: true, seq, lensClients: clients.size, session: city.sessionId });
     }
+    if (req.method === "GET" && url.pathname === "/city") {
+      return sendJson(res, 200, city.snapshot()[0] || {});
+    }
     if (req.method === "GET" && url.pathname === "/poll") {
       lastPollAt = Date.now();
       const since = Number(url.searchParams.get("since") || 0);
@@ -112,12 +129,6 @@ const server = http.createServer(async (req, res) => {
       const payload = JSON.parse((await readBody(req)) || "{}");
       const out = await claude.handleHook(payload);
       return sendJson(res, 200, out);
-    }
-    // Admin: push one raw event to the Lens (used by the networking self-test).
-    if (req.method === "POST" && url.pathname === "/admin/emit") {
-      const event = JSON.parse((await readBody(req)) || "{}");
-      emit(event);
-      return sendJson(res, 200, { ok: true, seq });
     }
     sendJson(res, 404, { error: "not found" });
   } catch (err) {
@@ -138,7 +149,11 @@ wss.on("connection", (ws, req) => {
     } catch {
       return log("bad lens message", data.toString().slice(0, 200));
     }
-    onLensMessage(msg, (e) => ws.send(JSON.stringify({ ...e, seq })));
+    // A snapshot is a replay, not new events: only its session_start carries the
+    // current seq (so the Lens knows where the stream stands). The rest go out
+    // with seq 0, which the Lens never de-duplicates - with a shared seq it would
+    // keep the session and drop every agent and question after it.
+    onLensMessage(msg, (e) => ws.send(JSON.stringify({ ...e, seq: e.type === "session_start" ? seq : 0 })));
   });
   ws.on("close", () => {
     clients.delete(ws);
@@ -150,6 +165,8 @@ wss.on("connection", (ws, req) => {
 server.listen(PORT, HOST, () => {
   log(`bridge listening ws://${HOST}:${PORT}/  (http fallback: GET /poll, POST /answer)`);
   if (flag("--simulate")) runSimulation(city, log);
+  const repoArg = opt("--repo", null);
+  if (repoArg) startRepoCity(path.resolve(repoArg));
   if (opt("--provider", "claude") === "codex") {
     const codex = new CodexAdapter(city, log, {
       lensConnected,
@@ -164,3 +181,13 @@ server.listen(PORT, HOST, () => {
     process.on("SIGTERM", shutdown);
   }
 });
+
+/** `--repo`: the skyline with no coding agent attached, kept live by a file watcher. */
+function startRepoCity(root) {
+  const inventory = Inventory.for(root).scan();
+  const districts = inventory.districts();
+  log("repo city", root, "districts", districts.map((d) => `${d.id}:${d.files.length}`));
+  city.reset({ provider: "repo", sessionId: `repo-${Date.now()}`, task: "", repo: inventory.repoName, districts, root: inventory.root });
+  city.spawn("parent", "parent", "Parent");
+  watchRepo(city, inventory, log);
+}

@@ -3,7 +3,8 @@
 //
 // Attribution: a hook payload carries `agent_id` when the tool call was made
 // inside a subagent; without it the call belongs to the parent.
-const { deriveLandmarks, relativeToRepo, buildingFor } = require("./landmarks");
+const { Inventory, relativeToRepo } = require("./inventory");
+const { agentFile, agentFileDone } = require("./files");
 
 const PARENT = "parent";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -19,7 +20,7 @@ class ClaudeAdapter {
     this.lensConnected = lensConnected;
     this.sessionId = null;
     this.root = null;
-    this.landmarks = [];
+    this.inventory = null;
     this.pendingLabels = []; // descriptions from the parent's Agent tool calls, oldest first
     this.labelCounts = new Map();
     this.lensAnswers = new Map(); // requestId -> answer returned to the session from the Lens
@@ -54,6 +55,7 @@ class ClaudeAdapter {
         return this._preTool(p, agentId);
       case "PostToolUse":
         if (p.tool_name === "AskUserQuestion") this._questionAnswered(p);
+        else if (EDIT_TOOLS.has(p.tool_name)) agentFileDone(this.city, this.inventory, agentId, this._rel(p.tool_input));
         return undefined;
       case "PostToolUseFailure":
         // A failed command is activity, never a request for a decision.
@@ -76,18 +78,21 @@ class ClaudeAdapter {
     if (this.sessionId === p.session_id) return true;
     if (this.sessionId) return false;
     this.sessionId = p.session_id;
-    this.root = p.cwd;
-    this.landmarks = deriveLandmarks(this.root);
+    this.root = p.cwd || process.cwd();
+    this.inventory = Inventory.for(this.root).scan();
     this.pendingLabels = [];
     this.labelCounts.clear();
     this.lensAnswers.clear();
     this.awaitingResume = null;
-    this.log("bound to claude session", p.session_id, "repo", this.root, "landmarks", this.landmarks.map((l) => l.dir));
+    const districts = this.inventory.districts();
+    this.log("bound to claude session", p.session_id, "repo", this.root, "districts", districts.map((d) => `${d.id}:${d.files.length}`));
     this.city.reset({
       provider: "claude",
       sessionId: p.session_id,
       task: event === "UserPromptSubmit" ? clip(p.prompt) : "",
-      buildings: this.landmarks,
+      repo: this.inventory.repoName,
+      districts,
+      root: this.inventory.root,
     });
     this.city.spawn(PARENT, "parent", "Parent");
     return true;
@@ -110,13 +115,7 @@ class ClaudeAdapter {
       return undefined;
     }
     if (EDIT_TOOLS.has(tool) || READ_TOOLS.has(tool)) {
-      const rel = relativeToRepo(this.root, input.file_path || input.notebook_path || input.path);
-      const building = rel ? buildingFor(this.landmarks, rel) : null;
-      this.city.activity(agentId, {
-        building: building && building !== "square" ? building : agentId === PARENT ? "square" : null,
-        action: EDIT_TOOLS.has(tool) ? "edit" : "read",
-        file: rel,
-      });
+      agentFile(this.city, this.inventory, agentId, agentId === PARENT, this._rel(input), EDIT_TOOLS.has(tool) ? "edit" : "read");
       return undefined;
     }
     if (tool === "Bash") {
@@ -124,6 +123,11 @@ class ClaudeAdapter {
       return undefined;
     }
     return undefined;
+  }
+
+  _rel(input) {
+    input = input || {};
+    return relativeToRepo(this.root, input.file_path || input.notebook_path || input.path);
   }
 
   async _question(p, agentId) {

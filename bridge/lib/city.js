@@ -1,9 +1,12 @@
-// Provider-neutral session state. Adapters (Claude Code, Codex, simulation)
-// call these methods; the City turns them into PROTOCOL.md events, keeps the
-// last known state for reconnecting Lenses, throttles building moves and
-// guarantees that an answer is delivered to its request at most once.
+// Provider-neutral session state. Adapters (Claude Code, Codex, simulation,
+// repo watcher) call these methods; the City turns them into PROTOCOL.md
+// events, keeps the last known state for reconnecting Lenses, throttles
+// district moves and guarantees that an answer is delivered to its request at
+// most once.
 const MOVE_DWELL_MS = 4000;
-const { MAX_FILES } = require("./landmarks");
+const LEGACY_MAX_FILES = 4; // v1 `buildings`: files shown per building
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
 
 class City {
   constructor(emit, log, now = () => Date.now()) {
@@ -12,26 +15,46 @@ class City {
     this.now = now;
     this.sessionId = null;
     this.session = null;
-    this.agents = new Map(); // agentId -> {agentId, role, label, building, action, file, detail, done, lastMoveAt, pendingMove, timer}
+    this.root = null; // absolute repo root of the current session (not sent)
+    this.agents = new Map(); // agentId -> {agentId, role, label, building, action, file, path, tier, lines, module, detail, done, lastMoveAt, pendingMove, timer}
     this.requests = new Map(); // requestId -> {requestId, agentId, question, options, replyChannel, state, answer, resolve}
-    this.buildings = [];
+    this.buildings = []; // v1 (legacy) sessions only
+    this.districts = []; // v2 sessions: [{id, name, path, lot, side, files: [{path, name, plot, tier, lines}]}]
+    this.v2 = false;
   }
 
-  reset({ provider, sessionId, task, buildings }) {
+  /**
+   * v2: reset({provider, sessionId, task, repo, districts, root?})
+   * v1 (legacy, used by --simulate): reset({provider, sessionId, task, buildings})
+   */
+  reset({ provider, sessionId, task, repo, districts, buildings, root }) {
     for (const a of this.agents.values()) clearTimeout(a.timer);
     for (const r of this.requests.values()) if (r.resolve) r.resolve(null);
     this.agents.clear();
     this.requests.clear();
     this.sessionId = sessionId;
-    this.buildings = (buildings || []).map((b) => ({ id: b.id, name: b.name, files: (b.files || []).slice(0, MAX_FILES) }));
-    this.session = { type: "session_start", provider, sessionId, task: task || "", buildings: this.buildings };
-    this.emit(this.session);
+    this.root = root || null;
+    this.v2 = Array.isArray(districts);
+    if (this.v2) {
+      this.districts = clone(districts).map((d) => ({ ...d, files: d.files || [] }));
+      this.buildings = [];
+      this.session = { type: "session_start", provider, sessionId, task: task || "", repo: repo || "", districts: this.districts, buildings: [] };
+    } else {
+      this.districts = [];
+      this.buildings = (buildings || []).map((b) => ({ id: b.id, name: b.name, files: (b.files || []).slice(0, LEGACY_MAX_FILES) }));
+      this.session = { type: "session_start", provider, sessionId, task: task || "", buildings: this.buildings };
+    }
+    this.emit(this._sessionEvent());
+  }
+
+  _sessionEvent() {
+    return clone(this.session);
   }
 
   /** Events that rebuild the current state in a Lens that just (re)connected. */
   snapshot() {
     if (!this.session) return [];
-    const out = [{ ...this.session, buildings: this.buildings }];
+    const out = [this._sessionEvent()];
     for (const a of this.agents.values()) {
       out.push({ type: "agent_spawn", agentId: a.agentId, role: a.role, label: a.label });
       out.push(this._activityEvent(a));
@@ -45,19 +68,86 @@ class City {
     return out;
   }
 
+  // ---- the map (v2) --------------------------------------------------------
+  _district(id) {
+    return this.districts.find((d) => d.id === id) || null;
+  }
+
+  _hasFile(districtId, path) {
+    const d = this._district(districtId);
+    return !!(d && d.files.some((f) => f.path === path));
+  }
+
+  addDistrict(district) {
+    if (!this.v2 || !district || this._district(district.id)) return;
+    const d = { ...clone(district), files: clone(district.files || []) };
+    this.districts.push(d);
+    this.emit({ type: "district_added", district: clone(d) });
+  }
+
+  /** A new building. `side` is the district's grid size after placing it (it may have grown). */
+  addFile(districtId, file, side) {
+    const d = this._district(districtId);
+    if (!this.v2 || !d || !file) return this.log("file_added for unknown district ignored", districtId, file && file.path);
+    const entry = { path: file.path, name: file.name, plot: file.plot, tier: file.tier, lines: file.lines };
+    const i = d.files.findIndex((f) => f.path === file.path);
+    if (i >= 0) d.files[i] = entry;
+    else d.files.push(entry);
+    if (Number.isInteger(side) && side > d.side) d.side = side;
+    this.emit({ type: "file_added", district: districtId, file: { ...entry }, side: d.side });
+  }
+
+  /** A file changed on disk with no agent attributed. */
+  touchFile(districtId, path, kind, tier, lines) {
+    const d = this._district(districtId);
+    const f = d && d.files.find((x) => x.path === path);
+    if (!f) return this.log("file_touch for unknown file ignored", districtId, path);
+    f.tier = tier;
+    f.lines = lines;
+    this.emit({ type: "file_touch", district: districtId, path, kind, tier, lines });
+  }
+
+  removeFile(districtId, path) {
+    const d = this._district(districtId);
+    if (!d) return;
+    const i = d.files.findIndex((f) => f.path === path);
+    if (i < 0) return;
+    d.files.splice(i, 1);
+    this.emit({ type: "file_removed", district: districtId, path });
+  }
+
+  /** Keep the stored map in step with an agent's edit (tier/lines), without an extra event. */
+  _syncFile(districtId, path, tier, lines) {
+    const d = this._district(districtId);
+    const f = d && d.files.find((x) => x.path === path);
+    if (f && Number.isInteger(tier)) {
+      f.tier = tier;
+      f.lines = lines;
+    }
+  }
+
+  // ---- figures ---------------------------------------------------------------
   spawn(agentId, role, label) {
     if (this.agents.has(agentId)) return; // stable identity: never duplicate a figure
-    const a = { agentId, role, label, building: "square", action: "think", file: null, detail: null, done: false, lastMoveAt: 0, pendingMove: null, timer: null };
+    const a = { agentId, role, label, building: "square", action: "think", file: null, path: null, tier: null, lines: null, module: null, detail: null, done: false, lastMoveAt: 0, pendingMove: null, timer: null };
     this.agents.set(agentId, a);
     this.emit({ type: "agent_spawn", agentId, role, label });
   }
 
-  activity(agentId, { building, action, file, module, detail }) {
+  /**
+   * `building` is a district id (v2), a building id (v1) or "square"; null/undefined keeps the
+   * figure where it is. Moving between files of the same district is not a move.
+   */
+  activity(agentId, { building, action, file, path, tier, lines, module, detail }) {
     const a = this.agents.get(agentId);
     if (!a) return;
     a.done = false;
     const target = building || a.building; // no attributable place: stay put
-    const next = { building: target, action, file: file || null, module: module || null, detail: detail || null };
+    const next = {
+      building: target, action, file: file || null, path: path || null,
+      tier: Number.isInteger(tier) ? tier : null, lines: Number.isInteger(lines) ? lines : null,
+      module: module || null, detail: detail || null,
+    };
     if (target !== a.building) {
       const wait = a.lastMoveAt + MOVE_DWELL_MS - this.now();
       if (wait > 0) {
@@ -83,27 +173,40 @@ class City {
 
   _apply(a, next) {
     Object.assign(a, next);
-    if (next.file && next.action === "edit") this._touchFile(next.building, next.file);
+    if (this.v2) {
+      if (a.path) this._syncFile(a.building, a.path, a.tier, a.lines);
+    } else if (next.file && next.action === "edit") {
+      this._legacyTouchFile(next.building, next.file);
+    }
     this.emit(this._activityEvent(a));
   }
 
   _activityEvent(a) {
     const e = { type: "agent_activity", agentId: a.agentId, building: a.building, action: a.action };
-    if (a.file) e.file = a.file;
+    // v2: a path is only ever sent while its building exists (file_added came first).
+    const pathOk = a.path && (!this.v2 || this._hasFile(a.building, a.path));
+    if (a.file && (!a.path || pathOk)) e.file = a.file;
+    if (pathOk) {
+      e.path = a.path;
+      if (Number.isInteger(a.tier)) e.tier = a.tier;
+      if (Number.isInteger(a.lines)) e.lines = a.lines;
+    }
     if (a.module) e.module = a.module;
     if (a.detail) e.detail = a.detail;
     return e;
   }
 
-  _touchFile(buildingId, file) {
+  /** v1 only: the building's file list, most recent edit first. */
+  _legacyTouchFile(buildingId, file) {
     const b = this.buildings.find((x) => x.id === buildingId);
     if (!b) return;
     const name = file.split("/").pop();
     if (b.files[0] === name) return;
-    b.files = [name, ...b.files.filter((f) => f !== name)].slice(0, MAX_FILES);
+    b.files = [name, ...b.files.filter((f) => f !== name)].slice(0, LEGACY_MAX_FILES);
     this.emit({ type: "building_files", building: b.id, files: b.files });
   }
 
+  // ---- requests --------------------------------------------------------------
   /**
    * Raise a hand. Resolves with the answer the Lens chose, or null when the
    * request is cleared without a Lens answer.

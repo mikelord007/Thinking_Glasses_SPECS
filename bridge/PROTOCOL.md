@@ -1,27 +1,64 @@
-# Thinking Glasses session-event protocol (v1)
+# Thinking Glasses session-event protocol (v2)
 
 One JSON object per message. The Replay script inside the Lens and the Live
 bridge (WebSocket, `ws://127.0.0.1:8787`) emit exactly the same event shapes,
 so the city never knows which one is feeding it.
 
+v2 turns the repository into the city: every folder group is a **district**
+on a fixed **lot**, every eligible source file is a **building** on a fixed
+**plot** inside its district.
+
+## Shapes
+
+```
+District = { id, name, path, lot, side, files: File[] }
+  id    string   slug of the folder path ("bridge/lib" -> "bridge-lib"; repo-root files -> "root")
+  name  string   readable label ("bridge/lib", "API", or the repo folder name for root)
+  path  string   repo-relative posix folder ("" for root)
+  lot   int      0..9, unique per session, stable across bridge restarts
+  side  int      2..10: the district is a side x side plot grid; it only ever grows
+  files File[]   ordered by plot
+
+File = { path, name, plot, tier, lines }
+  path  string   repo-relative posix path (unique key of a building)
+  name  string   basename
+  plot  int      >= 0, unique inside its district, stable; < side*side
+  tier  int      1..5 by lines: <=40 -> 1, <=120 -> 2, <=250 -> 3, <=450 -> 4, else 5
+  lines int      newline count + 1
+```
+
 ## Feed -> city
 
 | type | fields | meaning |
 |------|--------|---------|
-| `session_start` | `provider` (`replay`\|`claude`\|`codex`), `sessionId`, `task`, `buildings` (up to 3 of `{id, name, files: string[]}`) | Reset the city for a new session. Buildings are the repo's landmarks; slot order is stable for the session. Zero workers is a valid city. |
-| `building_files` | `building`, `files` (string[], max 4) | Replace the files shown inside one building. |
+| `session_start` | `provider` (`replay`\|`claude`\|`codex`\|`repo`\|`simulated`), `sessionId`, `task`, `repo` (repo folder name), `districts` (District[]), `buildings` (always `[]` in v2) | Reset the city for a new session. Zero workers is a valid city. |
+| `district_added` | `district` (District; `files` may be empty) | A new district on a free lot. |
+| `file_added` | `district` (id), `file` (File), `side` (the district's side after placing the file) | A new building. If `side` is larger than before, the district grew. |
+| `file_touch` | `district`, `path`, `kind` (`edit`\|`create`), `tier`, `lines` | The file changed on disk with no agent attributed (file watcher, `--repo`). |
+| `file_removed` | `district`, `path` | The file was deleted; its plot is free. |
 | `agent_spawn` | `agentId`, `role` (`parent`\|`worker`), `label` | A figure appears. The parent stands in the town square. |
-| `agent_activity` | `agentId`, `building` (`web`\|`api`\|`tests`\|`square`), `action` (`edit`\|`read`\|`run`\|`think`), `file?`, `module?`, `detail?` | The figure stands at that building and works. `file` is highlighted inside the building. |
+| `agent_activity` | `agentId`, `building` (district id or `square`), `action` (`edit`\|`read`\|`run`\|`think`\|`idle`), `file?` (basename), `path?` (repo-relative), `tier?`, `lines?`, `module?`, `detail?` | The figure stands in that district and works. When `path` is present that building is highlighted, and `tier`/`lines` are its current values (an agent's edit can change them). |
 | `input_request` | `requestId`, `agentId`, `question`, `options` (string[]), `replyChannel` (`lens`\|`terminal`) | The worker raises its hand and gets a "?" bubble. `terminal` means the card shows "Reply in terminal" and no answer buttons. |
 | `input_ack` | `requestId`, `answer` | The session accepted the answer. The card shows "Sent" and closes. |
 | `resume` | `requestId?`, `agentId` | Work resumed. The hand lowers and the bubble clears. |
-| `agent_done` | `agentId` | The worker finished; it idles at its building. |
+| `agent_done` | `agentId` | The worker finished; it idles where it is. |
 | `session_end` | `sessionId` | The session closed. The city keeps its last state. |
 
-Every feed event also carries `seq`, a number that only grows. `provider` may also be
-`simulated` (`node server.js --simulate`: the waitlist scenario over the Live transport, no coding agent).
-`action` may also be `idle`. A `session_start` whose `sessionId` equals the current one is a
-refresh after a reconnect: the city keeps its figures and any open card.
+Every feed event also carries `seq`, a number that only grows. A `session_start` whose
+`sessionId` equals the current one is a refresh after a reconnect: the city keeps its figures
+and any open card. The `session_start` sent on reconnect always carries the *current* map,
+including districts and files added since the session began.
+
+`provider` values: `claude` / `codex` (a live coding agent), `repo` (`node server.js --repo
+<path>`: the skyline with no agent attached, only the parent in the square), `simulated`
+(`--simulate`), `replay` (the Lens's own script).
+
+### Legacy (v1) events
+
+`--simulate` and the Lens Replay still use v1: `session_start.buildings` (up to 3 of
+`{id, name, files: string[]}`), no `districts`, `agent_activity.building` one of those ids, and
+`building_files` (`building`, `files` string[] max 4: replace the files shown in one building).
+`building_files` is never emitted for v2 sessions.
 
 ## Transports (Live)
 
@@ -29,6 +66,7 @@ refresh after a reconnect: the city keeps its figures and any open card.
   receives the current state as ordinary events.
 - Fallback: `GET http://127.0.0.1:8787/poll?since=<seq>` -> `{seq, events[]}`, and
   `POST http://127.0.0.1:8787/answer` with a City -> feed message as JSON body -> `{ok, replies[]}`.
+- Debugging: `GET /city` -> the current `session_start` object; `GET /health`.
 - Both need Lens Studio's Project Settings -> "Allow Experimental API" (plain `ws://`/`http://`).
 
 ## City -> feed
@@ -41,12 +79,21 @@ refresh after a reconnect: the city keeps its figures and any open card.
 Rules the city relies on:
 
 - `agentId` is stable for the life of a child, also when two children share a role. `agent_spawn` for a known `agentId` is ignored (reconnects never duplicate workers).
-- `building` is one of the ids from `session_start.buildings`, or `square` for anything without an attributable path (the parent and shared work stay in the square).
+- `building` is a district id from `session_start.districts` / `district_added`, or `square` for anything without an attributable path (the parent and shared work stay in the square).
+- Ordering: a `district_added` precedes any event naming that district, and a `file_added` for a path is always emitted before any `agent_activity` or `file_touch` that references the path. A path is never referenced after its `file_removed` (until it is added again).
+- `lot`, `plot` and `side` never change for an existing district/file during a session; `side` can only grow (reported on `file_added`).
 - An `input_request` whose `agentId` is the parent shows the hand and bubble at the parent.
 - A failed test or an idle worker is `agent_activity` / `agent_done`, never `input_request`. Only an explicit request for a decision raises a hand.
 - `input_ack` and `resume` are always two separate events. "Sent" follows `input_ack`; the hand lowers on `resume`.
-- The feed throttles moves: a worker changes building at most once every few seconds.
+- The feed throttles moves: a worker changes district at most once every few seconds. Moving between files of the same district is not a move and is never held back.
 - An `answer` carries its `requestId`; the feed delivers it to the session once and ignores repeats.
 
-Folder mapping in Live (default from the brief): path contains `web`/`frontend`/`ui`/`client` -> `web`;
-`api`/`server`/`backend` -> `api`; `test`/`spec` -> `tests`; anything else -> `square`.
+## How the bridge builds the map (Live)
+
+Files: `git ls-files --cached --others --exclude-standard` when the repo is a git work tree
+(otherwise a directory walk), keeping only source-like text (see README for the exact rules).
+Districts: one per folder that directly holds files; while there are more than 10, the folder
+with the fewest files folds into its nearest ancestor district (or `root`). Lots go to the
+largest districts first; plots go in path order. Both are cached in `bridge/.cache/` so they
+stay put across restarts; later files take the lowest free plot, later folders the lowest free
+lot (or their nearest ancestor district when all 10 lots are taken).

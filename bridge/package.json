@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "simulate": "node server.js --simulate",
-    "test": "node --test test/city.test.js test/codex.test.js"
+    "test": "node --test test/city.test.js test/codex.test.js test/inventory.test.js"
   },
   "dependencies": {
     "ws": "^8.18.0"
