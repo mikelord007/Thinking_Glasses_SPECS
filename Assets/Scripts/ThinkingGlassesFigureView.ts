@@ -23,6 +23,9 @@ const OUTLINE_BELOW_FEET_CM = 0.15;
 const POSE_EASE_PER_SEC = 9;
 const RAISE_EASE_PER_SEC = 7;
 const MAX_DT = 0.1;
+// A finished worker stays a moment so the eye can catch it, then shrinks away.
+const LEAVE_LINGER_SEC = 1.5;
+const LEAVE_SHRINK_SEC = 0.4;
 
 export class ThinkingGlassesFigureView {
   readonly root: SceneObject;
@@ -38,6 +41,10 @@ export class ThinkingGlassesFigureView {
   private done: boolean = false;
   private action: AgentAction = "idle";
   private destroyed: boolean = false;
+
+  // 1 = fully present, 0 = left the city (root disabled).
+  private presence: number = 1;
+  private doneFor: number = 0;
 
   // Position tween (local to the parent).
   private moveFrom: vec3 = vec3.zero();
@@ -142,12 +149,30 @@ export class ThinkingGlassesFigureView {
     return this.outlined;
   }
 
+  /** False once a finished worker has left; it returns if the agent works again. */
+  isPresent(): boolean {
+    return this.presence > 0;
+  }
+
   // ---- Per frame -----------------------------------------------------------
 
   update(dt: number): void {
     if (this.destroyed || isNull(this.root)) return;
     const step = Math.max(0, Math.min(dt, MAX_DT));
     this.time += step;
+
+    // A finished worker leaves, unless it still has a question waiting.
+    const leaving = this.done && this.role !== "parent" && !this.handRaised;
+    this.doneFor = leaving ? this.doneFor + step : 0;
+    const wanted = leaving && this.doneFor >= LEAVE_LINGER_SEC ? 0 : 1;
+    if (this.presence !== wanted) {
+      const d = step / LEAVE_SHRINK_SEC;
+      this.presence = wanted > this.presence ? Math.min(1, this.presence + d) : Math.max(0, this.presence - d);
+      const k = Math.max(this.presence, 0.001);
+      this.root.getTransform().setLocalScale(new vec3(k, k, k));
+      this.root.enabled = this.presence > 0;
+    }
+    if (this.presence <= 0) return;
 
     // Position tween (smoothstep).
     if (this.moveT < 1) {

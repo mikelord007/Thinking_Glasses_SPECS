@@ -6,6 +6,7 @@ import {TGLookAwayTurnScenario} from "./TGLookAwayTurnScenario"
 import {TGResolveTwoClicksScenario} from "./TGResolveScenarios"
 import {TGDismissCardScenario} from "./TGDismissCardScenario"
 import {TGRepoCityScenario} from "./TGRepoCityScenario"
+import {TGWorkerLeavesScenario} from "./TGWorkerLeavesScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -17,5 +18,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c3-resolve-two-clicks", typename: TGResolveTwoClicksScenario.getTypeName()},
     {id: "c3-dismiss-card-bubble-returns", typename: TGDismissCardScenario.getTypeName()},
     {id: "c4-repo-city-stable-plots", typename: TGRepoCityScenario.getTypeName()},
+    {id: "c5-finished-worker-leaves", typename: TGWorkerLeavesScenario.getTypeName()},
   ]
 }

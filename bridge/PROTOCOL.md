@@ -41,7 +41,7 @@ File = { path, name, plot, tier, lines }
 | `input_request` | `requestId`, `agentId`, `question`, `options` (string[]), `replyChannel` (`lens`\|`terminal`) | The worker raises its hand and gets a "?" bubble. `terminal` means the card shows "Reply in terminal" and no answer buttons. |
 | `input_ack` | `requestId`, `answer` | The session accepted the answer. The card shows "Sent" and closes. |
 | `resume` | `requestId?`, `agentId` | Work resumed. The hand lowers and the bubble clears. |
-| `agent_done` | `agentId` | The worker finished; it idles where it is. |
+| `agent_done` | `agentId` | The worker finished; it leaves the city and frees its place (it returns if it reports activity again). |
 | `session_end` | `sessionId` | The session closed. The city keeps its last state. |
 
 Every feed event also carries `seq`, a number that only grows. A `session_start` whose

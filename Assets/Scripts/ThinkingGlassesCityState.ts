@@ -100,7 +100,6 @@ export class ThinkingGlassesCityState {
   private requests: RequestState[] = [];
   private requestById: { [id: string]: RequestState } = {};
   private parentAgent: AgentState | null = null;
-  private workerCount: number = 0;
   private openDetail: string = DETAIL_NONE;
 
   // ---------------------------------------------------------------- reducer
@@ -133,7 +132,6 @@ export class ThinkingGlassesCityState {
     this.requests = [];
     this.requestById = {};
     this.parentAgent = null;
-    this.workerCount = 0;
     this.openDetail = DETAIL_NONE;
   }
 
@@ -299,7 +297,8 @@ export class ThinkingGlassesCityState {
   private addAgent(agentId: string, role: AgentRole, label: string): AgentState | null {
     let actualRole: AgentRole = role;
     if (actualRole === "parent" && this.parentAgent) actualRole = "worker";
-    if (actualRole === "worker" && this.workerCount >= MAX_WORKERS) return null;
+    // Finished workers have left the city, so they do not hold a place.
+    if (actualRole === "worker" && this.getWorkerCount() >= MAX_WORKERS) return null;
     const agent: AgentState = {
       agentId: agentId, role: actualRole, label: label || agentId,
       building: SQUARE, path: "", action: "idle", file: "", module: "", detail: "",
@@ -308,7 +307,6 @@ export class ThinkingGlassesCityState {
     this.agents.push(agent);
     this.agentById[agentId] = agent;
     if (actualRole === "parent") this.parentAgent = agent;
-    else this.workerCount++;
     return agent;
   }
 
@@ -504,7 +502,14 @@ export class ThinkingGlassesCityState {
   }
 
   getParent(): AgentState | null { return this.parentAgent; }
-  getWorkerCount(): number { return this.workerCount; }
+  /** Workers still in the city: a finished worker has left and is not counted. */
+  getWorkerCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.agents.length; i++) {
+      if (this.agents[i].role === "worker" && !this.agents[i].done) n++;
+    }
+    return n;
+  }
   getRequests(): RequestState[] { return this.requests; }
 
   getRequest(requestId: string): RequestState | null {
