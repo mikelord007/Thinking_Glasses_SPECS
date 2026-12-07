@@ -9,8 +9,6 @@ import {TGRepoCityScenario} from "./TGRepoCityScenario"
 import {TGWorkerLeavesScenario} from "./TGWorkerLeavesScenario"
 import {TGOwnWordsScenario} from "./TGOwnWordsScenario"
 import {TGAgentCardScenario} from "./TGAgentCardScenario"
-import {TGColorFromRoomScenario} from "./TGColorFromRoomScenario"
-import {TGLiveColorLoopScenario} from "./TGLiveColorLoopScenario"
 import {TGGitAndArchitectureScenario} from "./TGGitAndArchitectureScenario"
 import {TGEffectsAndSettingsScenario} from "./TGEffectsAndSettingsScenario"
 import {TGEffectsShowcaseScenario} from "./TGEffectsShowcaseScenario"
@@ -48,7 +46,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c5-finished-worker-leaves", typename: TGWorkerLeavesScenario.getTypeName()},
     {id: "c6-answer-in-own-words", typename: TGOwnWordsScenario.getTypeName()},
     {id: "c7-agent-card-and-chips", typename: TGAgentCardScenario.getTypeName()},
-    {id: "c8-color-from-room", typename: TGColorFromRoomScenario.getTypeName()},
     {id: "c9-git-and-architecture", typename: TGGitAndArchitectureScenario.getTypeName()},
     {id: "c10-effects-and-settings", typename: TGEffectsAndSettingsScenario.getTypeName()},
     {id: "c11-themes", typename: TGThemeScenario.getTypeName()},
@@ -61,7 +58,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c19-pedestal-handle", typename: TGPedestalHandleScenario.getTypeName()},
     {id: "c17-architecture-model", typename: TGArchitectureModelScenario.getTypeName()},
     {id: "c20-enlarged-and-move", typename: TGEnlargedAndMoveScenario.getTypeName()},
-    {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
     {id: "live-pedestal", typename: TGLivePedestalScenario.getTypeName()},
     {id: "live-show-agent", typename: TGLiveShowAgentScenario.getTypeName()},
     {id: "show-effects", typename: TGEffectsShowcaseScenario.getTypeName()},

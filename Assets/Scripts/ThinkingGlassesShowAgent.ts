@@ -1,11 +1,9 @@
 /**
- * ThinkingGlassesShowAgent - "Show the agent": freeze what the glasses see, mark a part of
- * it, ask or instruct in your own words, check what will be sent, send.
+ * ThinkingGlassesShowAgent - "Show the agent": freeze what the glasses see, ask or instruct
+ * in your own words, send.
  *
- * Owns: the card and its steps (mark -> review -> status), the box size, the words, the
- * instruction it builds (text + the whole picture + the marked part + measurements) and
- * what became of it. "Page colour" is the one quick action: it turns the measured colour
- * into the page-background sentence of the colour -> website loop.
+ * Owns: the card and its steps (compose -> status), the words, the instruction it builds
+ * (text + the whole picture + what was measured at the centre of it) and what became of it.
  *
  * Expects: open()/close() from the dock or the web board, update(dt) every frame,
  * handleStatus() for instruction_status events. Sends through the feed it is given; with
@@ -17,8 +15,7 @@
 
 import { InfoRow, ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { InstructionAttachment, InstructionContext, InstructionMessage, InstructionStatusEvent, SessionFeed } from "./ThinkingGlassesProtocol";
-import { Measurement, Region, RoomCapture } from "./ThinkingGlassesRoomCapture";
-import { instructionFor } from "./ThinkingGlassesColorSampler";
+import { Measurement, RoomCapture } from "./ThinkingGlassesRoomCapture";
 import { InstructionRecord, applyStatus, instructionStatusRows, newInstructionId } from "./ThinkingGlassesInstructionStatus";
 
 /** Show agent always sends to the parent: its "sent" headline says so. */
@@ -27,32 +24,10 @@ const STATUS_OPTS = { sentTo: "the parent agent", detailDim: true };
 const roomFixture = requireAsset("../Textures/RoomFixture.png") as Texture;
 
 const CARD_W = 21;
-const IMAGE_H = 12.9;
-const SENT_HOLD_SEC = 2.6;
-/** Box side as a fraction of the picture's shorter side. */
-const BOX_SIZES: { id: BoxSize; label: string; side: number }[] = [
-  { id: "S", label: "Box: S", side: 0.05 },
-  { id: "M", label: "Box: M", side: 0.14 },
-  { id: "L", label: "Box: L", side: 0.3 },
-];
-export type BoxSize = "S" | "M" | "L";
+/** [no-box] Was 12.9 beside the box controls: tall enough that a 4:3 picture fills the card's inner width (21 - 2 x 1.2 = 18.6 cm). */
+const IMAGE_H = 14;
 
-type Step = "mark" | "review" | "status";
-
-interface Draft {
-  kind: "ask" | "color";
-  text: string;
-  /** Measured colour when the draft was made (the board compares the page with it). */
-  hex: string;
-  attachments: InstructionAttachment[] | null;
-  cropTexture: Texture | null;
-  error: string;
-}
-
-interface PendingInstruction extends InstructionRecord {
-  kind: "ask" | "color";
-  hex: string;
-}
+type Step = "compose" | "status";
 
 export interface ShowAgentDeps {
   uiRoot: SceneObject;
@@ -66,8 +41,6 @@ export interface ShowAgentDeps {
 export class ThinkingGlassesShowAgent {
   /** Opened or closed (the dock shows it lit). */
   onOpenChanged: (() => void) | null = null;
-  /** A page-colour instruction was sent and the card stepped aside: show the page. */
-  onSteppedAside: (() => void) | null = null;
   /** A line for the web board about the last instruction. */
   onBoardNote: ((note: string) => void) | null = null;
 
@@ -75,36 +48,32 @@ export class ThinkingGlassesShowAgent {
   private card: ThinkingGlassesInfoCard;
   private capture: RoomCapture = new RoomCapture();
   private opened: boolean = false;
-  private step: Step = "mark";
-  private boxSize: BoxSize = "M";
-  private region: Region | null = null;
+  private step: Step = "compose";
   private measurement: Measurement | null = null;
   private words: string = "";
-  private draft: Draft | null = null;
-  private draftSeq: number = 0;
-  private pending: PendingInstruction | null = null;
-  private lastInstruction: PendingInstruction | null = null;
+  /** The whole picture as JPEG, prepared as soon as the picture is frozen. */
+  private frame: InstructionAttachment | null = null;
+  private frameError: string = "";
+  private framePicture: Texture | null = null;
+  private frameSeq: number = 0;
+  private pending: InstructionRecord | null = null;
+  private lastInstruction: InstructionRecord | null = null;
   private lastMessage: InstructionMessage | null = null;
-  private sentTimer: number = 0;
   private poseLookAt: vec3 = vec3.zero();
 
   constructor(deps: ShowAgentDeps) {
     this.deps = deps;
     this.card = new ThinkingGlassesInfoCard(deps.uiRoot, "ShowAgentCard", {
-      width: CARD_W, rows: 4, buttons: 4, viewDistanceCm: 85,
-      image: { height: IMAGE_H, pinchable: true }, field: { placeholder: "Ask or instruct: is this the page's colour?" },
+      width: CARD_W, rows: 4, buttons: 2, viewDistanceCm: 85,
+      image: { height: IMAGE_H }, field: { placeholder: "Ask or instruct about this picture" },
     });
     this.card.onClose = () => this.close();
-    this.card.onImagePinched = (u, v) => this.markAt(u, v);
     this.card.onFieldChanged = (text) => {
       this.words = text;
-      if (this.step === "mark") this.render();
+      if (this.step === "compose") this.render();
     };
     this.card.onButton = (id) => this.onButton(id);
-    this.capture.onChange = () => {
-      if (this.region) this.measurement = this.capture.measure(this.region);
-      this.render();
-    };
+    this.capture.onChange = () => this.pictureChanged();
   }
 
   // ---- Open / close -----------------------------------------------------------
@@ -116,9 +85,8 @@ export class ThinkingGlassesShowAgent {
   open(): void {
     if (this.opened) return;
     this.opened = true;
-    this.sentTimer = 0;
     this.pending = null;
-    // Posed toward where the wearer is now, then it stays put; render() keeps its bottom on the stand as it grows.
+    // [no-box] Posed toward where the wearer is now, then it stays put; render() keeps its bottom on the stand as it grows.
     this.poseLookAt = this.deps.camera.getTransform().getWorldPosition();
     this.retake();
     if (this.onOpenChanged) this.onOpenChanged();
@@ -127,7 +95,6 @@ export class ThinkingGlassesShowAgent {
   close(): void {
     if (!this.opened) return;
     this.opened = false;
-    this.sentTimer = 0;
     this.capture.release();
     this.render();
     if (this.onOpenChanged) this.onOpenChanged();
@@ -137,160 +104,111 @@ export class ThinkingGlassesShowAgent {
   reset(): void {
     this.pending = null;
     this.lastInstruction = null;
-    this.sentTimer = 0;
     this.render();
   }
 
   update(dt: number): void {
     if (this.opened) this.capture.update(dt);
-    if (this.sentTimer > 0) {
-      this.sentTimer -= dt;
-      if (this.sentTimer <= 0) {
-        this.close();
-        if (this.onSteppedAside) this.onSteppedAside();
-      }
-    }
   }
 
   // ---- Steps ------------------------------------------------------------------
 
   private onButton(id: string): void {
     if (id === "retake" || id === "new") this.retake();
-    else if (id === "box") this.cycleBox();
-    else if (id === "review") this.toReview("ask");
-    else if (id === "color") this.toReview("color");
-    else if (id === "back") this.toMark();
     else if (id === "send") this.send();
   }
 
   /** Freeze a new picture: the camera (the simulated room in the Preview), else a labelled sample. */
   retake(): void {
+    this.toCompose();
     this.capture.freeze(roomFixture);
-    this.toMarkFresh();
+    this.render(); // "Taking a picture…" until the frame comes
   }
 
-  /** Test hook: show this picture instead of the camera's (only its colour is measured). */
+  /** Test hook: show this picture instead of the camera's (nothing is measured on it). */
   useTestPicture(texture: Texture, note: string): void {
+    this.toCompose();
     this.capture.useSample(texture, note);
-    this.toMarkFresh();
   }
 
-  private toMarkFresh(): void {
-    this.step = "mark";
-    this.region = null;
+  private toCompose(): void {
+    this.step = "compose";
     this.measurement = null;
-    this.draft = null;
+    this.frame = null;
+    this.frameError = "";
+    this.framePicture = null;
+    this.frameSeq++;
     this.pending = null;
-    this.sentTimer = 0;
     this.render();
   }
 
-  private toMark(): void {
-    this.step = "mark";
-    this.draft = null;
+  /** The picture, its depth or its surface changed: measure the centre again; prepare the JPEG of a new picture. */
+  private pictureChanged(): void {
+    this.measurement = this.capture.measureCentre();
+    const picture = this.capture.getTexture();
+    if (picture && picture !== this.framePicture) {
+      this.framePicture = picture;
+      this.frame = null;
+      this.frameError = "";
+      const seq = ++this.frameSeq;
+      this.capture
+        .encode()
+        .then((frame) => {
+          if (seq !== this.frameSeq) return;
+          this.frame = frame;
+          this.render();
+        })
+        .catch((err) => {
+          if (seq !== this.frameSeq) return;
+          this.frameError = "" + err;
+          print("[ThinkingGlasses] picture could not be encoded: " + err);
+          this.render();
+        });
+    }
     this.render();
   }
 
-  /** Mark a box centred on (u, v) of the picture (0..1, v up). */
-  markAt(u: number, v: number): void {
-    if (!this.opened || this.step !== "mark" || !this.capture.getTexture()) return;
-    const size = this.capture.getPixelSize();
-    const spec = BOX_SIZES.filter((b) => b.id === this.boxSize)[0];
-    const side = spec.side * Math.min(size.x, size.y);
-    const w = Math.min(1, side / size.x);
-    const h = Math.min(1, side / size.y);
-    this.region = {
-      u: Math.max(w / 2, Math.min(1 - w / 2, u)),
-      v: Math.max(h / 2, Math.min(1 - h / 2, v)),
-      w: w,
-      h: h,
-    };
-    this.measurement = this.capture.measure(this.region);
-    this.render();
-  }
-
-  setBoxSize(size: BoxSize): void {
-    this.boxSize = size;
-    if (this.region) this.markAt(this.region.u, this.region.v);
-    else this.render();
-  }
-
-  private cycleBox(): void {
-    const i = BOX_SIZES.map((b) => b.id).indexOf(this.boxSize);
-    this.setBoxSize(BOX_SIZES[(i + 1) % BOX_SIZES.length].id);
-  }
-
-  private toReview(kind: "ask" | "color"): void {
-    const m = this.measurement;
-    const region = this.region;
-    if (!m || !region) return;
-    const words = this.card.getFieldText() || this.words;
-    if (kind === "ask" && !words) return;
-    const draft: Draft = {
-      kind: kind,
-      text: kind === "color" ? instructionFor(m.hex, words) : words,
-      hex: m.hex,
-      attachments: null,
-      cropTexture: null,
-      error: "",
-    };
-    this.draft = draft;
-    this.step = "review";
-    const seq = ++this.draftSeq;
-    this.render();
-    this.capture
-      .encode(region)
-      .then((encoded) => {
-        if (seq !== this.draftSeq) return;
-        draft.attachments = [encoded.frame, encoded.crop];
-        draft.cropTexture = encoded.cropTexture;
-        this.render();
-      })
-      .catch((err) => {
-        if (seq !== this.draftSeq) return;
-        draft.error = "" + err;
-        print("[ThinkingGlasses] picture could not be encoded: " + err);
-        this.render();
-      });
-  }
-
-  /** What the agent receives about the marked part: only what was measured. */
+  /** What the agent receives besides the picture: only what was measured, and where. */
   private buildContext(): InstructionContext {
-    const r = this.region as Region;
-    const m = this.measurement as Measurement;
-    const context: InstructionContext = {
-      source: this.capture.source,
-      region: { x: round4(r.u - r.w / 2), y: round4(1 - r.v - r.h / 2), w: round4(r.w), h: round4(r.h) },
-      color: m.hex,
-    };
-    if (m.distanceCm !== undefined) context.distanceCm = m.distanceCm;
-    if (m.widthCm !== undefined) context.widthCm = m.widthCm;
-    if (m.heightCm !== undefined) context.heightCm = m.heightCm;
-    if (m.surface !== undefined) context.surface = m.surface;
-    const notes = m.notes.slice();
-    if (m.surfacePending) notes.push("Surface not measured: the world query had not answered yet");
-    if (notes.length > 0) context.notes = notes;
+    const context: InstructionContext = { source: this.capture.source };
+    const m = this.measurement;
+    const notes: string[] = [];
+    if (m) {
+      if (m.distanceCm !== undefined) context.distanceCm = m.distanceCm;
+      if (m.surface !== undefined) context.surface = m.surface;
+      notes.push(...m.notes);
+      if (m.surfacePending) notes.push("Surface not measured: the world query had not answered yet");
+    } else {
+      notes.push(this.capture.getPictureNote());
+    }
+    const kept = notes.filter((n) => !!n).map((n) => (n === "Measuring depth…" ? "Distance and surface not measured: the depth had not arrived yet" : n));
+    if (kept.length > 0) context.notes = kept;
     return context;
   }
 
+  private currentWords(): string {
+    return this.card.getFieldText() || this.words;
+  }
+
   private send(): void {
-    const d = this.draft;
-    if (this.step !== "review" || !d || !d.attachments) return;
+    const frame = this.frame;
+    const words = this.currentWords();
+    if (this.step !== "compose" || !frame || !words) return;
     const id = newInstructionId();
     const message: InstructionMessage = {
-      type: "instruction", id: id, agentId: "parent", text: d.text,
-      attachments: d.attachments, context: this.buildContext(),
+      type: "instruction", id: id, agentId: "parent", text: words,
+      attachments: [frame], context: this.buildContext(),
     };
     this.lastMessage = message;
-    const pending: PendingInstruction = { id: id, kind: d.kind, text: d.text, hex: d.hex, state: "sending", detail: "" };
+    const pending: InstructionRecord = { id: id, text: words, state: "sending", detail: "" };
     this.pending = pending;
     this.lastInstruction = pending;
     this.step = "status";
     const feed = this.deps.getFeed();
     const sent = !!feed && feed.send(message);
-    const kb = Math.round(d.attachments.reduce((n, a) => n + (a.data.length * 3) / 4, 0) / 1024);
-    print("[ThinkingGlasses] instruction " + id + (sent ? " handed to the bridge" : " not sent (no feed)") + ": \"" + d.text + "\" + " +
-      d.attachments.map((a) => a.kind + " " + a.width + "x" + a.height).join(" + ") + " (" + kb + " KB) " + JSON.stringify(message.context));
+    const kb = Math.round((frame.data.length * 3) / 4 / 1024);
+    print("[ThinkingGlasses] instruction " + id + (sent ? " handed to the bridge" : " not sent (no feed)") + ": \"" + words + "\" + " +
+      frame.kind + " " + frame.width + "x" + frame.height + " (" + kb + " KB) " + JSON.stringify(message.context));
     if (!sent) {
       pending.state = "handoff";
       pending.detail = this.deps.isLive() ? "The companion is not connected. Type it in the agent's terminal (the picture cannot go that way)." : "Replay sends nothing. In Live this goes to the parent agent with the picture.";
@@ -300,14 +218,11 @@ export class ThinkingGlassesShowAgent {
   }
 
   handleStatus(e: InstructionStatusEvent): void {
-    const p = applyStatus([this.pending, this.lastInstruction], e) as PendingInstruction | null;
+    const p = applyStatus([this.pending, this.lastInstruction], e);
     if (!p) return;
     if (e.state === "sent" || e.state === "queued" || e.state === "waiting") {
-      const what = p.kind === "color" ? p.hex + " as page background" : "your picture and question";
       const how = e.state === "sent" ? "Sent to the agent: " : e.state === "queued" ? "Queued for the agent: " : "Saved for the agent: ";
-      if (this.onBoardNote) this.onBoardNote(how + what);
-      // A page-colour change steps aside for the page; a question keeps its card so the answer's detail stays readable.
-      if (e.state === "sent" && p.kind === "color" && this.opened && this.pending === p) this.sentTimer = SENT_HOLD_SEC;
+      if (this.onBoardNote) this.onBoardNote(how + "your picture and question");
     }
     this.render();
   }
@@ -320,60 +235,42 @@ export class ThinkingGlassesShowAgent {
       return;
     }
     const picture = this.capture.getTexture();
-    const m = this.measurement;
-    const r = this.region;
     const rows: InfoRow[] = [];
     let buttons: { id: string; label: string; disabled?: boolean }[] = [];
     let fieldHidden = false;
-    let image: Texture | null = picture;
 
-    if (this.step === "mark") {
-      const box = BOX_SIZES.filter((b) => b.id === this.boxSize)[0];
+    if (this.step === "compose") {
       if (!picture) {
         rows.push({ text: "Taking a picture…", accent: true });
         buttons = [{ id: "retake", label: "Retake", disabled: true }];
-      } else if (!m) {
-        rows.push({ text: "Pinch the thing you want to show the agent", accent: true });
-        rows.push({ text: this.capture.getPictureNote(), dim: true });
-        buttons = [{ id: "box", label: box.label }, { id: "retake", label: "Retake" }];
       } else {
-        const words = this.card.getFieldText() || this.words;
-        rows.push({ text: words ? "Review shows exactly what will be sent" : "Now say or type what to ask, then Review", accent: true });
-        rows.push({ text: measurementLine(m) });
-        rows.push({ text: notesLine(m, this.capture), dim: true });
+        const words = this.currentWords();
+        rows.push({ text: words ? "Send this picture and your words to the parent agent" : "Say or type what to ask, then Send", accent: true });
+        rows.push({
+          text: this.frameError ? "The picture could not be prepared: " + this.frameError : this.frame ? frameLine(this.frame, this.capture) : "Preparing the picture…",
+          dim: !this.frameError, accent: !!this.frameError,
+        });
         buttons = [
-          { id: "review", label: "Review", disabled: !words },
-          { id: "box", label: box.label },
-          { id: "color", label: "Page colour" },
+          { id: "send", label: "Send", disabled: !words || !this.frame },
           { id: "retake", label: "Retake" },
         ];
       }
-    } else if (this.step === "review") {
-      const d = this.draft as Draft;
-      fieldHidden = true;
-      rows.push({ text: "Send this to the parent agent?", accent: true });
-      rows.push({ text: "“" + d.text + "”" });
-      if (m) rows.push({ text: measurementLine(m) });
-      rows.push({ text: d.error ? "The picture could not be prepared: " + d.error : d.attachments ? attachmentLine(d.attachments, this.capture) : "Preparing the picture…", dim: true, accent: !!d.error });
-      buttons = [{ id: "send", label: "Send", disabled: !d.attachments }, { id: "back", label: "Back" }];
     } else {
       const p = this.pending;
       fieldHidden = true;
       if (p) rows.push(...instructionStatusRows(p, STATUS_OPTS));
-      buttons = [{ id: "new", label: "Retake", disabled: !!p && p.state === "sending" }];
+      buttons = [{ id: "new", label: "New picture", disabled: !!p && p.state === "sending" }];
     }
 
     this.card.show({
       title: "Show the agent",
       rows: rows,
-      image: image,
+      image: picture,
       imageAspect: this.capture.getAspect(),
-      marker: r ? { u: r.u, v: r.v, w: r.w, h: r.h } : null,
-      swatch: m && this.step !== "status" ? m.rgb : null,
       fieldHidden: fieldHidden,
       buttons: buttons,
     });
-    // The card's height follows its step: keep its bottom edge on the stand, facing the same way.
+    // [no-box] The card's height follows its step: keep its bottom edge on the stand, facing the same way.
     this.card.setPose(this.deps.standWorld(), this.poseLookAt);
   }
 
@@ -401,14 +298,13 @@ export class ThinkingGlassesShowAgent {
   isPictureFromCamera(): boolean {
     return this.capture.isFromCamera();
   }
-  getMarkedHex(): string {
-    return this.opened && this.measurement ? this.measurement.hex : "";
-  }
+  /** What was measured at the centre of the picture (null before the picture). */
   getMeasurement(): Measurement | null {
     return this.measurement;
   }
-  isDraftReady(): boolean {
-    return !!this.draft && !!this.draft.attachments;
+  /** The whole picture is encoded: Send can go once there are words. */
+  isFrameReady(): boolean {
+    return !!this.frame;
   }
   /** The last instruction message built for sending (what the bridge was, or would have been, handed). */
   getLastMessage(): InstructionMessage | null {
@@ -423,45 +319,11 @@ export class ThinkingGlassesShowAgent {
   getInstructionState(): string {
     return this.lastInstruction ? this.lastInstruction.state : "";
   }
-  /** Colour of the last page-colour instruction ("" when the last one was a question). */
-  getLastPageColor(): string {
-    return this.lastInstruction && this.lastInstruction.kind === "color" ? this.lastInstruction.hex : "";
-  }
 }
 
-function round4(x: number): number {
-  return Math.round(x * 10000) / 10000;
-}
-
-function distanceText(cm: number): string {
-  return cm < 100 ? cm + " cm away" : (cm / 100).toFixed(1) + " m away";
-}
-
-/** "45.5 × 30 cm", or "0.46 × 1.31 m" when either side is a metre or more. */
-function sizeText(w: number, h: number): string {
-  if (w >= 100 || h >= 100) return (w / 100).toFixed(2) + " × " + (h / 100).toFixed(2) + " m";
-  const cm = (x: number) => (x % 1 === 0 ? x + "" : x.toFixed(1));
-  return cm(w) + " × " + cm(h) + " cm";
-}
-
-/** "#8C6851 · 3.3 m away · 42 × 30 cm · horizontal": only what was measured. */
-export function measurementLine(m: Measurement): string {
-  const parts = [m.hex];
-  if (m.distanceCm !== undefined) parts.push(distanceText(m.distanceCm));
-  if (m.widthCm !== undefined && m.heightCm !== undefined) parts.push(sizeText(m.widthCm, m.heightCm));
-  if (m.surface) parts.push(m.surface + " surface");
-  else if (m.surfacePending) parts.push("surface…");
-  return parts.join("  ·  ");
-}
-
-function notesLine(m: Measurement, capture: RoomCapture): string {
-  return m.notes.length > 0 ? m.notes.join(". ") : capture.getPictureNote();
-}
-
-function attachmentLine(attachments: InstructionAttachment[], capture: RoomCapture): string {
-  const frame = attachments.filter((a) => a.kind === "frame")[0];
-  const crop = attachments.filter((a) => a.kind === "crop")[0];
-  const kb = Math.round(attachments.reduce((n, a) => n + (a.data.length * 3) / 4, 0) / 1024);
+/** "With the whole picture 1024×768 (120 KB) · Preview's simulated room". */
+function frameLine(frame: InstructionAttachment, capture: RoomCapture): string {
+  const kb = Math.round((frame.data.length * 3) / 4 / 1024);
   const from = !capture.isFromCamera() ? "sample picture" : capture.source === "preview" ? "Preview's simulated room" : "glasses camera";
-  return "With: picture " + frame.width + "×" + frame.height + " + marked part " + crop.width + "×" + crop.height + " (" + kb + " KB) · " + from;
+  return "With the whole picture " + frame.width + "×" + frame.height + " (" + kb + " KB) · " + from;
 }
