@@ -152,7 +152,7 @@ export async function waitForMainStarted(main: ThinkingGlassesMain): Promise<voi
   }
 }
 
-/** Menu entry object names (MenuWeb, MenuShowAgent, ...) by view. */
+/** Menu button object names by view: wheel entries (MenuWeb, ...) and the two side buttons (MenuShowAgent, MenuSession). */
 export const MENU_ENTRY: {[id: string]: string} = {
   web: "MenuWeb",
   show: "MenuShowAgent",
@@ -163,9 +163,19 @@ export const MENU_ENTRY: {[id: string]: string} = {
   session: "MenuSession",
 }
 
-/** Through the head-locked menu: pinch the launcher, then the entry (the wheel collapses after it). */
+/** The menu buttons that sit beside the launcher, always visible (one pinch, no wheel). */
+export const MENU_SIDE_BUTTONS = ["show", "session"]
+
+/**
+ * Through the head-locked menu: Show agent and Session are pinched directly beside the launcher;
+ * anything else takes the launcher, then the wheel entry (the wheel collapses after it).
+ */
 export async function pinchMenu(interactor: TGInteractor, id: string): Promise<void> {
   const menu = getMain().getMenu()
+  if (MENU_SIDE_BUTTONS.indexOf(id) >= 0) {
+    await interactor.pinch(MENU_ENTRY[id])
+    return
+  }
   if (!menu.isOpen()) {
     if (menu.isSessionOpen()) await interactor.pinch("MenuLauncher")
     await interactor.pinch("MenuLauncher")

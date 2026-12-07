@@ -2,13 +2,16 @@
  * ThinkingGlassesRadialMenu - the head-locked menu that replaces the desk dashboard and dock.
  *
  * Closed, it is one small launcher at the bottom centre of the SPECS display (a visible
- * 2.4 cm disc inside a 4 cm invisible hit area). Opening it takes its own pinch; the wheel
- * then fans upward: seven round icon buttons on a half circle centred on the launcher, each
- * labelled above, from Web on the left over the top to Session on the right (Web, Show agent,
- * Git, 3D, Architecture, Settings, Session). The entry being pointed at grows and brightens
- * before the pinch; selecting one runs its action once and collapses the wheel. Session opens
- * a small card above the launcher with the mode, the connection status and Start Replay /
- * Go Live. Pinching the launcher again closes whatever is open.
+ * 2.4 cm disc inside a 4 cm invisible hit area), flanked by two always-visible round buttons:
+ * Show agent on its left and Session on its right (one pinch each, no wheel needed).
+ * Opening the launcher takes its own pinch; the wheel then fans upward: five round icon
+ * buttons on a half circle centred on the launcher, each labelled above, from Web on the left
+ * over the top to Settings on the right (Web, Git, 3D, Architecture, Settings). The entry being
+ * pointed at grows and brightens before the pinch; selecting one runs its action once and
+ * collapses the wheel. A pinch anywhere else while the wheel is open (a building, empty space,
+ * a side button) collapses it too, and still does whatever it landed on. Session opens a small
+ * card above the launcher with the mode, the connection status and Start Replay / Go Live.
+ * Pinching the launcher again closes whatever is open.
  *
  * Owns: the menu's objects, whether it is open, the pose that follows the head.
  * Expects: update() every frame; the views it opens are reported through onSelect and their
@@ -26,17 +29,25 @@
 import { CanvasController } from "UIKit.lspkg/Scripts/Utility/CanvasController";
 import { Button, RoundedRectangle, addIconButton, applyTextRole, contentHost, dynamicText, fitElementCollider, makeCardRect, obj } from "./UIKitHelpers";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
+import { InteractionManager } from "InteractionKit.lspkg/Core/InteractionManager/InteractionManager";
+import { Interactor, InteractorInputType, InteractorTriggerType } from "InteractionKit.lspkg/Core/Interactor/Interactor";
+import type { Interactable } from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable";
 
 export type MenuEntryId = "web" | "show" | "git" | "model" | "architecture" | "settings" | "session";
 
+/** The wheel's entries, left to right over the top. */
 const ENTRIES: { id: MenuEntryId; label: string; name: string; icon: Texture }[] = [
   { id: "web", label: "Web", name: "MenuWeb", icon: requireAsset("../Icons/language.png") as Texture },
-  { id: "show", label: "Show agent", name: "MenuShowAgent", icon: requireAsset("../Icons/photo_camera.png") as Texture },
   { id: "git", label: "Git", name: "MenuGit", icon: requireAsset("../Icons/commit.png") as Texture },
   { id: "model", label: "3D", name: "MenuModel", icon: requireAsset("../Icons/view_in_ar.png") as Texture },
   { id: "architecture", label: "Architecture", name: "MenuArchitecture", icon: requireAsset("../Icons/hub.png") as Texture },
   { id: "settings", label: "Settings", name: "MenuSettings", icon: requireAsset("../Icons/settings.png") as Texture },
-  { id: "session", label: "Session", name: "MenuSession", icon: requireAsset("../Icons/play_circle.png") as Texture },
+];
+
+/** The two always-visible buttons beside the launcher: Show agent on the left, Session on the right. */
+const SIDES: { id: MenuEntryId; label: string; name: string; icon: Texture; side: number }[] = [
+  { id: "show", label: "Show agent", name: "MenuShowAgent", icon: requireAsset("../Icons/photo_camera.png") as Texture, side: -1 },
+  { id: "session", label: "Session", name: "MenuSession", icon: requireAsset("../Icons/play_circle.png") as Texture, side: 1 },
 ];
 
 /** Distance of the menu plane from the eye (cm). */
@@ -50,7 +61,7 @@ const LAUNCHER_VISUAL_CM = 2.4;
 const LAUNCHER_HIT_CM = 4.0;
 /** The wheel: a circle of this radius around the launcher, entries this far apart in angle. */
 const WHEEL_RADIUS_CM = 9;
-const WHEEL_STEP_DEG = 30;
+const WHEEL_STEP_DEG = 180 / (ENTRIES.length - 1);
 /** Round entry buttons: visible disc and (larger) hit area. */
 const ENTRY_DISC_CM = 2.8;
 const ENTRY_HIT_CM = 3.6;
@@ -59,6 +70,10 @@ const LABEL_W = 4.2;
 const LABEL_H = 1.0;
 const LABEL_GAP = 0.15;
 const HOVER_SCALE = 1.12;
+/** Side buttons: visible disc, hit area, centre distance from the launcher (clear of its 4 cm hit area). */
+const SIDE_DISC_CM = 2.2;
+const SIDE_HIT_CM = 3.6;
+const SIDE_OFFSET_CM = LAUNCHER_HIT_CM / 2 + SIDE_HIT_CM / 2 + 0.3;
 /** Seconds for the menu to catch up with a head turn (exponential smoothing). */
 const FOLLOW_RATE = 10;
 
@@ -94,6 +109,10 @@ export class ThinkingGlassesRadialMenu {
   private wheel: SceneObject;
   private entries: { id: MenuEntryId; button: Button; label: Text; object: SceneObject; plate: RoundedRectangle; on: boolean }[] = [];
   private sessionCard: ThinkingGlassesInfoCard;
+  private sides: { id: MenuEntryId; button: Button; label: Text; plate: RoundedRectangle; hot: boolean }[] = [];
+  /** Last seen trigger state per interactor, to spot a new pinch anywhere (auto-collapse). */
+  private lastTrigger = new Map<Interactor, boolean>();
+  private watched = new Set<Interactor>();
 
   private open = false;
   private sessionOpen = false;
@@ -178,6 +197,45 @@ export class ThinkingGlassesRadialMenu {
       this.entries.push({ id: entry.id, button: b.button, label: label, object: holder, plate: plate, on: false });
     }
     this.wheel.enabled = false;
+
+    // The two side buttons, always visible, level with the launcher; label below each.
+    for (const side of SIDES) {
+      const x = LAUNCHER.x + side.side * SIDE_OFFSET_CM;
+      const holder = obj(host, side.name + "Holder");
+      holder.getTransform().setLocalPosition(new vec3(x, LAUNCHER.y, 0));
+      const plateObject = obj(holder, "Plate");
+      plateObject.getTransform().setLocalPosition(new vec3(0, 0, -0.05));
+      const plate = makeCardRect(plateObject, SIDE_DISC_CM, SIDE_DISC_CM, { color: PLATE_FILL, border: true, cornerRadius: SIDE_DISC_CM / 2 });
+      plate.borderSize = 0.08;
+      plate.borderColor = PLATE_BORDER;
+      plate.initialize();
+      const b = addIconButton(holder, side.icon, SIDE_DISC_CM, () => this.select(side.id), {
+        variant: { shape: "Round", style: "Ghost" }, iconScale: 0.55,
+      });
+      b.button.sceneObject.name = side.name;
+      fitElementCollider(b.button, SIDE_HIT_CM, SIDE_HIT_CM);
+      b.button.onInitialized.add(() => fitElementCollider(b.button, SIDE_HIT_CM, SIDE_HIT_CM));
+      const labelY = -(SIDE_DISC_CM / 2 + LABEL_GAP + LABEL_H / 2);
+      const tagObject = obj(holder, "LabelPlate");
+      tagObject.getTransform().setLocalPosition(new vec3(0, labelY, -0.05));
+      const tag = makeCardRect(tagObject, labelPlateWidth(side.label), LABEL_H, { color: PLATE_FILL, border: false, cornerRadius: LABEL_H / 2 });
+      tag.initialize();
+      const label = dynamicText(holder, side.label, "Caption", LABEL_W, LABEL_H, TEXT_OFF);
+      applyTextRole(label, "Caption", LABEL_DISTANCE_CM);
+      label.getSceneObject().name = side.name + "Label";
+      label.getSceneObject().getTransform().setLocalPosition(new vec3(0, labelY, 0.05));
+      const entry = { id: side.id, button: b.button, label: label, plate: plate, hot: false };
+      b.button.onHoverEnter.add(() => {
+        entry.hot = true;
+        plate.backgroundColor = PLATE_HOVER;
+      });
+      b.button.onHoverExit.add(() => {
+        entry.hot = false;
+        plate.backgroundColor = PLATE_FILL;
+      });
+      b.button.initialize();
+      this.sides.push(entry);
+    }
 
     // The Session card: mode, connection, Start Replay / Go Live.
     const cardHolder = obj(root, "SessionHolder");
@@ -286,11 +344,23 @@ export class ThinkingGlassesRadialMenu {
     return out;
   }
 
-  /** Wheel geometry in the menu plane (cm): launcher centre and each entry's centre. */
-  getWheelLayout(): { launcher: vec2; entries: vec2[] } {
+  /** Wheel geometry in the menu plane (cm): launcher centre, each wheel entry's centre and the side buttons' centres. */
+  getWheelLayout(): { launcher: vec2; entries: vec2[]; ids: string[]; showAgent: vec2; session: vec2 } {
     const entries: vec2[] = [];
     for (let i = 0; i < ENTRIES.length; i++) entries.push(entryCentre(i));
-    return { launcher: LAUNCHER, entries: entries };
+    return {
+      launcher: LAUNCHER,
+      entries: entries,
+      ids: ENTRIES.map((e) => e.id),
+      showAgent: new vec2(LAUNCHER.x - SIDE_OFFSET_CM, LAUNCHER.y),
+      session: new vec2(LAUNCHER.x + SIDE_OFFSET_CM, LAUNCHER.y),
+    };
+  }
+
+  /** World position of a side button's centre ("show" or "session"); null for a wheel entry. */
+  getSideButtonWorld(id: MenuEntryId): vec3 | null {
+    for (const s of this.sides) if (s.id === id) return s.button.sceneObject.getTransform().getWorldPosition();
+    return null;
   }
 
   // ---- Frame ----------------------------------------------------------------------------
@@ -307,7 +377,54 @@ export class ThinkingGlassesRadialMenu {
       const k = 1 - Math.exp(-FOLLOW_RATE * Math.max(0, dt));
       t.setWorldRotation(quat.slerp(t.getWorldRotation(), target, k));
     }
+    this.watchOutsidePinches();
     if (this.open) this.renderEntries();
+    this.renderSides();
+  }
+
+  // ---- Auto-collapse ----------------------------------------------------------------------
+
+  /**
+   * While the wheel is open, a pinch that starts on anything other than a wheel entry or the
+   * launcher (or on nothing at all) collapses it. The pinch itself is left alone, so it still
+   * does whatever it landed on. Two paths converge on the same check: each interactor's
+   * onTriggerStart (subscribed as interactors appear), and a per-frame rising-edge poll of
+   * currentTrigger as a backstop for a pinch whose event we missed.
+   */
+  private watchOutsidePinches(): void {
+    let interactors: Interactor[] = [];
+    try {
+      interactors = InteractionManager.getInstance().getInteractorsByType(InteractorInputType.All);
+    } catch (e) {
+      return;
+    }
+    for (const it of interactors) {
+      if (!this.watched.has(it)) {
+        this.watched.add(it);
+        it.onTriggerStart.add((target: Interactable | null) => this.onAnyPinch(target));
+      }
+      const down = it.enabled !== false && it.currentTrigger !== InteractorTriggerType.None;
+      const was = this.lastTrigger.get(it) === true;
+      this.lastTrigger.set(it, down);
+      if (down && !was) this.onAnyPinch(it.currentInteractable);
+    }
+  }
+
+  private onAnyPinch(target: Interactable | null): void {
+    if (!this.open) return;
+    // The opening pinch (and anything in the frame it lands in) never closes the wheel again.
+    if (getTime() <= this.openedAt) return;
+    const so = target ? target.sceneObject : null;
+    if (so && (isUnder(so, this.wheel) || isUnder(so, this.launcher.sceneObject))) return;
+    this.collapseWheel();
+  }
+
+  /** Collapse just the wheel (the Session card is never open while the wheel is). */
+  private collapseWheel(): void {
+    this.open = false;
+    this.armed = {};
+    this.setHighlighted("");
+    this.wheel.enabled = false;
   }
 
   // ---- Selection ------------------------------------------------------------------------
@@ -324,16 +441,18 @@ export class ThinkingGlassesRadialMenu {
     this.select(id);
   }
 
-  /** Run an entry's action once and collapse the wheel (also the test hook for the same path). */
+  /**
+   * Run an entry's (or side button's) action once and collapse the wheel (also the test hook
+   * for the same path). Session toggles its card; every other id closes the card and runs onSelect.
+   */
   select(id: MenuEntryId): void {
     this.selectCounts[id] = (this.selectCounts[id] || 0) + 1;
-    this.open = false;
-    this.setHighlighted("");
-    this.wheel.enabled = false;
+    this.collapseWheel();
     if (id === "session") {
-      this.setSessionOpen(true);
+      this.setSessionOpen(!this.sessionOpen);
       return;
     }
+    this.setSessionOpen(false);
     if (this.onSelect) this.onSelect(id);
   }
 
@@ -352,9 +471,16 @@ export class ThinkingGlassesRadialMenu {
   private renderEntries(): void {
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i];
-      const on = e.id === "session" ? this.sessionOpen : !!(this.isOn && this.isOn(e.id));
+      const on = !!(this.isOn && this.isOn(e.id));
       e.on = on;
       e.label.textFill.color = e.id === this.highlighted ? TEXT_HOVER : on ? TEXT_ON : TEXT_OFF;
+    }
+  }
+
+  private renderSides(): void {
+    for (const s of this.sides) {
+      const on = s.id === "session" ? this.sessionOpen : !!(this.isOn && this.isOn(s.id));
+      s.label.textFill.color = s.hot ? TEXT_HOVER : on ? TEXT_ON : TEXT_OFF;
     }
   }
 
@@ -393,7 +519,17 @@ export class ThinkingGlassesRadialMenu {
   }
 }
 
-/** Width of the plate under a label: the text's rough width at the label size, plus padding. */
+/** Whether `o` is `ancestor` or one of its descendants. */
+function isUnder(o: SceneObject, ancestor: SceneObject): boolean {
+  let cur: SceneObject | null = o;
+  while (cur) {
+    if (cur.isSame(ancestor)) return true;
+    cur = cur.getParent();
+  }
+  return false;
+}
+
+/** Width of the plate under a label:the text's rough width at the label size, plus padding. */
 function labelPlateWidth(text: string): number {
   return Math.min(LABEL_W, 0.25 * text.length + 0.9);
 }
