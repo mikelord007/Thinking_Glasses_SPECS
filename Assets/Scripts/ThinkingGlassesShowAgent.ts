@@ -19,6 +19,10 @@ import { InfoRow, ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { InstructionAttachment, InstructionContext, InstructionMessage, InstructionStatusEvent, SessionFeed } from "./ThinkingGlassesProtocol";
 import { Measurement, Region, RoomCapture } from "./ThinkingGlassesRoomCapture";
 import { instructionFor } from "./ThinkingGlassesColorSampler";
+import { InstructionRecord, applyStatus, instructionStatusRows, newInstructionId } from "./ThinkingGlassesInstructionStatus";
+
+/** Show agent always sends to the parent: its "sent" headline says so. */
+const STATUS_OPTS = { sentTo: "the parent agent", detailDim: true };
 
 const roomFixture = requireAsset("../Textures/RoomFixture.png") as Texture;
 
@@ -45,13 +49,9 @@ interface Draft {
   error: string;
 }
 
-interface PendingInstruction {
-  id: string;
+interface PendingInstruction extends InstructionRecord {
   kind: "ask" | "color";
-  text: string;
   hex: string;
-  state: string; // sending | sent | queued | waiting | handoff | failed, or a newer bridge's own state
-  detail: string;
 }
 
 export interface ShowAgentDeps {
@@ -86,7 +86,6 @@ export class ThinkingGlassesShowAgent {
   private lastInstruction: PendingInstruction | null = null;
   private lastMessage: InstructionMessage | null = null;
   private sentTimer: number = 0;
-  private seq: number = 0;
   private poseLookAt: vec3 = vec3.zero();
 
   constructor(deps: ShowAgentDeps) {
@@ -277,7 +276,7 @@ export class ThinkingGlassesShowAgent {
   private send(): void {
     const d = this.draft;
     if (this.step !== "review" || !d || !d.attachments) return;
-    const id = "lens-" + Date.now() + "-" + ++this.seq;
+    const id = newInstructionId();
     const message: InstructionMessage = {
       type: "instruction", id: id, agentId: "parent", text: d.text,
       attachments: d.attachments, context: this.buildContext(),
@@ -301,11 +300,8 @@ export class ThinkingGlassesShowAgent {
   }
 
   handleStatus(e: InstructionStatusEvent): void {
-    const p = this.pending && this.pending.id === e.id ? this.pending : this.lastInstruction && this.lastInstruction.id === e.id ? this.lastInstruction : null;
+    const p = applyStatus([this.pending, this.lastInstruction], e) as PendingInstruction | null;
     if (!p) return;
-    p.state = e.state;
-    p.detail = e.detail || "";
-    if (e.text) p.text = e.text;
     if (e.state === "sent" || e.state === "queued" || e.state === "waiting") {
       const what = p.kind === "color" ? p.hex + " as page background" : "your picture and question";
       const how = e.state === "sent" ? "Sent to the agent: " : e.state === "queued" ? "Queued for the agent: " : "Saved for the agent: ";
@@ -363,15 +359,7 @@ export class ThinkingGlassesShowAgent {
     } else {
       const p = this.pending;
       fieldHidden = true;
-      if (p) {
-        const headline = statusLine(p.state);
-        // A state this Lens does not know is not a failure: say what the bridge said, plainly.
-        if (headline) rows.push({ text: headline, accent: true });
-        rows.push({ text: "“" + p.text + "”" });
-        if (p.detail) rows.push({ text: p.detail, dim: !!headline });
-        else if (!headline) rows.push({ text: "Bridge status: " + p.state });
-        if (p.state === "handoff") rows.push({ text: "Nothing left the glasses", dim: true });
-      }
+      if (p) rows.push(...instructionStatusRows(p, STATUS_OPTS));
       buttons = [{ id: "new", label: "Retake", disabled: !!p && p.state === "sending" }];
     }
 
@@ -469,14 +457,4 @@ function attachmentLine(attachments: InstructionAttachment[], capture: RoomCaptu
   const kb = Math.round(attachments.reduce((n, a) => n + (a.data.length * 3) / 4, 0) / 1024);
   const from = !capture.isFromCamera() ? "sample picture" : capture.source === "preview" ? "Preview's simulated room" : "glasses camera";
   return "With: picture " + frame.width + "×" + frame.height + " + marked part " + crop.width + "×" + crop.height + " (" + kb + " KB) · " + from;
-}
-
-function statusLine(state: string): string {
-  if (state === "sending") return "Sending…";
-  if (state === "sent") return "Sent to the parent agent";
-  if (state === "queued") return "Queued: the agent gets it after its current turn";
-  if (state === "waiting") return "Saved: the agent gets it at the next opportunity";
-  if (state === "handoff") return "Not sent. Type this in the agent's terminal:";
-  if (state === "failed") return "The agent did not take it";
-  return "";
 }

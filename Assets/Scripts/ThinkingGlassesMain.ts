@@ -34,6 +34,7 @@ import { ThinkingGlassesReplayFeed } from "./ThinkingGlassesReplayFeed";
 import { ThinkingGlassesLiveFeed } from "./ThinkingGlassesLiveFeed";
 import { FOCUS_TAG_LOCAL } from "./ThinkingGlassesCityLayout";
 import { ModeLabels } from "./ThinkingGlassesSceneContracts";
+import { ThinkingGlassesTalkToAgent } from "./ThinkingGlassesTalkToAgent"; // [talk]
 
 const requestChime = requireAsset("../GeneratedSFX/RequestChime.wav") as AudioTrackAsset;
 
@@ -110,6 +111,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private chips!: ThinkingGlassesActivityChips;
   private agentCard!: ThinkingGlassesInfoCard;
   private lastAgentCardKey: string = "";
+  private talk!: ThinkingGlassesTalkToAgent; // [talk]
   private views!: ThinkingGlassesSideViews;
   private menu!: ThinkingGlassesRadialMenu;
   private appliedThemeId: string = "";
@@ -178,8 +180,21 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
     this.chips = new ThinkingGlassesActivityChips(this.bubblesRoot, this.vertexColorMaterial);
     const uiRoot = this.questionCard.getSceneObject().getParent() || this.getSceneObject();
-    this.agentCard = new ThinkingGlassesInfoCard(uiRoot, "AgentCard", { width: 21, rows: 4, buttons: 0, viewDistanceCm: 85 });
+    this.agentCard = new ThinkingGlassesInfoCard(uiRoot, "AgentCard", { width: 21, rows: 4, buttons: 2, viewDistanceCm: 85 }); // [talk] buttons 0 -> 2
     this.agentCard.onClose = () => this.applyEffects(this.state.closeDetail());
+    // [talk] begin: the agent card's buttons ("See question" when it asks, "Talk") and the Talk card.
+    this.agentCard.onButton = (id) => this.onAgentCardButton(id);
+    this.talk = new ThinkingGlassesTalkToAgent({
+      uiRoot: uiRoot,
+      getFeed: () => this.feed,
+      isLive: () => this.mode === "live",
+      describe: (agentId) => {
+        const a = this.state.getAgent(agentId);
+        return a ? { agentId: a.agentId, role: a.role, label: a.label || a.task, done: a.done } : null;
+      },
+    });
+    this.talk.onOpenChanged = () => this.refreshBubbles(); // its agent's bubble steps aside while it is open
+    // [talk] end
     const toggleAgent = (agentId: string) => this.applyEffects(this.state.toggleAgent(agentId));
     this.city.onFigurePinched = toggleAgent;
     this.chips.onChipPinched = toggleAgent;
@@ -297,6 +312,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.chips.removeAll();
     this.agentCard.hide();
     this.lastAgentCardKey = "";
+    this.talk.reset(); // [talk]
     this.questionCard.hide();
     this.labels.hideInteriorTag();
     this.attention.reset();
@@ -385,6 +401,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
   /** Events that are not city state: boards, graphs, effects. */
   private handleSideEvent(e: SideEvent): void {
+    if (e.type === "instruction_status") this.talk.handleStatus(e); // [talk] ids it did not send are ignored
     this.views.handle(e);
   }
 
@@ -411,8 +428,10 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       const fx = effects[i];
       if (fx.kind === "agentDone") {
         this.views.workerDone(fx.agentId, fx.outcome);
+        this.talk.refresh(); // [talk] an open Talk card says its worker has finished
       } else if (fx.kind === "reset") {
         this.views.reset();
+        this.talk.reset(); // [talk]
         this.bubbles.removeAll();
         this.chips.removeAll();
         this.sentTimer = 0;
@@ -483,9 +502,11 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     for (let i = 0; i < existing.length; i++) {
       if (!wanted[existing[i]]) this.bubbles.remove(existing[i]);
     }
+    // [talk] While an agent's card is open it offers "See question": its bubble would stand in front of the card's buttons.
+    const cardAgent = this.state.getOpenAgentId() || this.talk.getAgentId();
     for (const key in wanted) {
       const r = wanted[key];
-      if (r.status === "pending") this.bubbles.show(key, r.requestId);
+      if (r.status === "pending" && key !== cardAgent) this.bubbles.show(key, r.requestId);
       else if (this.bubbles.has(key)) this.bubbles.hide(key);
     }
   }
@@ -521,6 +542,8 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
   /** One detail at a time: the question card or one building's interior tag. */
   private refreshDetail(): void {
+    // [talk] One detail at a time: opening a question, an agent or a district closes the Talk card.
+    if (this.talk.isOpen() && this.state.getOpenDetail() !== "none") this.talk.close();
     const cardId = this.state.getOpenCardRequestId();
     const req = cardId ? this.state.getRequest(cardId) : null;
     if (req) {
@@ -568,16 +591,38 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       return;
     }
     const content = agentCardContent(agent);
-    const key = agent.agentId + "|" + content.title + "|" + content.rows.map((r) => r.text).join("|");
+    // [talk] A pending "?" keeps its question as the first action; Talk is always there, also for a finished worker.
+    const asking = this.state.getActiveRequestForAgent(agent.agentId) !== null;
+    const buttons = asking ? [{ id: "question", label: "See question" }, { id: "talk", label: "Talk" }] : [{ id: "talk", label: "Talk" }];
+    const key = agent.agentId + "|" + content.title + "|" + content.rows.map((r) => r.text).join("|") + "|" + buttons.map((b) => b.id).join(","); // [talk] + buttons
     if (key === this.lastAgentCardKey && this.agentCard.isOpen()) return;
     const opening = !this.agentCard.isOpen() || this.lastAgentCardKey.indexOf(agent.agentId + "|") !== 0;
     this.lastAgentCardKey = key;
-    this.agentCard.show(content);
+    this.agentCard.show({ title: content.title, rows: content.rows, buttons: buttons }); // [talk] + buttons
     if (opening) {
       // Posed once on open, like the question card.
       this.agentCard.setPose(this.city.localToWorld(this.city.getCardBottomLocal(agent.building)), this.cameraPosition());
     }
   }
+
+  // [talk] begin
+  /** A button on the open agent card: its question (when it asks one), or Talk. */
+  private onAgentCardButton(id: string): void {
+    const agentId = this.state.getOpenAgentId();
+    const agent = agentId ? this.state.getAgent(agentId) : null;
+    if (!agent) return;
+    if (id === "question") {
+      const r = this.state.getActiveRequestForAgent(agent.agentId);
+      if (r) this.applyEffects(this.state.openCard(r.requestId));
+    } else if (id === "talk") {
+      // The Talk card takes the agent card's place (same stand); the agent detail closes.
+      const bottom = this.city.localToWorld(this.city.getCardBottomLocal(agent.building));
+      // Open first so its agent's bubble stays aside when the agent detail closes.
+      this.talk.open(agent.agentId, bottom, this.cameraPosition());
+      this.applyEffects(this.state.closeDetail());
+    }
+  }
+  // [talk] end
 
   /** The file the tag describes: the one pointed at, else the selected one, else the one being worked on. */
   private tagFile(d: DistrictState): FileState | null {
@@ -794,6 +839,14 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   }
   getAgentCardRows(): string[] {
     return this.started && this.agentCard.isOpen() ? this.agentCard.getRowTexts() : [];
+  }
+  /** [talk] Button ids on the open agent card, in order ("question", "talk"). */
+  getAgentCardButtons(): string[] {
+    return this.started && this.agentCard.isOpen() ? this.agentCard.getButtonIds() : [];
+  }
+  /** [talk] The Talk card and its flow. */
+  getTalk(): ThinkingGlassesTalkToAgent {
+    return this.talk;
   }
   /** The city view (plan, roofs, labels) for layout checks. */
   getCity(): ThinkingGlassesCityController {
