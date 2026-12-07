@@ -81,14 +81,17 @@ function resolvePy(fromRel, line, files) {
   return files.has(prefix + "__init__.py") ? [prefix + "__init__.py"] : [];
 }
 
-/** Resolved repo-relative targets of every relative import in one file. */
-function importsOf(rel, text, files) {
+/** Every relative import in one file that resolves to a file in `files`: {target, line (1-based), text}. */
+function importRefs(rel, text, files) {
   const ext = extOf(rel);
   const out = [];
-  for (const line of text.split(/\r?\n/)) {
+  if (!JS_EXT.has(ext) && ext !== "py") return out;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (line.trimStart().startsWith("//") || line.trimStart().startsWith("#")) continue;
     if (ext === "py") {
-      out.push(...resolvePy(rel, line, files));
+      for (const target of resolvePy(rel, line, files)) out.push({ target, line: i + 1, text: line });
       continue;
     }
     for (const re of JS_PATTERNS) {
@@ -96,11 +99,16 @@ function importsOf(rel, text, files) {
       let m;
       while ((m = re.exec(line))) {
         const hit = resolveJs(rel, m[1], files);
-        if (hit) out.push(hit);
+        if (hit) out.push({ target: hit, line: i + 1, text: line });
       }
     }
   }
   return out;
+}
+
+/** Resolved repo-relative targets of every relative import in one file. */
+function importsOf(rel, text, files) {
+  return importRefs(rel, text, files).map((r) => r.target);
 }
 
 /**
@@ -174,4 +182,4 @@ function readArchitecture(root, districts) {
   }
 }
 
-module.exports = { readArchitecture };
+module.exports = { readArchitecture, importRefs, readCapped, normDir };

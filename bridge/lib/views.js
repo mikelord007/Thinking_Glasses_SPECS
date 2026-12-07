@@ -7,6 +7,7 @@ const path = require("path");
 const { WebPreview, readPreviewConfig, normalizeConfig } = require("./preview");
 const { readGitGraph } = require("./gitgraph");
 const { readArchitecture } = require("./architecture");
+const { buildArchitectureModel, submitArchitectureClaims, loadClaims } = require("./archmodel");
 const { ModelArtifact, normalizeModelConfig, inside } = require("./artifact");
 
 const PREVIEW_AFTER_EDIT_MS = 1200; // let a dev server rebuild before the screenshot
@@ -210,7 +211,14 @@ class RepoViews {
         this.emit(graph);
       }
       const a = readArchitecture(this.root, districts);
-      const architecture = { type: "architecture", edges: a.edges };
+      // `edges` stays for older Lenses; the model (components, connections, limits) rides along.
+      let model = {};
+      try {
+        model = buildArchitectureModel(this.root, districts, { claims: loadClaims(this.root) });
+      } catch (err) {
+        this.log("architecture model failed", String(err && err.message ? err.message : err));
+      }
+      const architecture = { type: "architecture", edges: a.edges, ...model };
       if (JSON.stringify(architecture) !== JSON.stringify(this.architecture)) {
         this.architecture = architecture;
         this.emit(architecture);
@@ -218,6 +226,19 @@ class RepoViews {
     } catch (err) {
       this.log("repo views failed", String(err && err.message ? err.message : err));
     }
+  }
+
+  /**
+   * The coding agent names parts and labels links of the architecture, with evidence
+   * (file, line, excerpt) that is checked now and on every later scan. For an MCP tool.
+   * -> {refused} or {accepted, rejected, architecture} (the event as now sent).
+   */
+  describeArchitecture(submission) {
+    if (!this.root) return { refused: "No project is attached to the bridge yet." };
+    if (!this.architecture) this.refreshViews();
+    const result = submitArchitectureClaims(this.root, submission, this.architecture);
+    if (result.accepted.length) this.refreshViews();
+    return { ...result, architecture: this.architecture };
   }
 
   /** Take a new screenshot. The Lens hears "capturing" first, then the result. */

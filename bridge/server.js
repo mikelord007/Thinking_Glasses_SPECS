@@ -9,6 +9,7 @@
 //   node server.js --repo <path>                 show that repo's skyline with no agent attached,
 //                                                and report file changes on disk (file_touch)
 //   node server.js --print-inventory [<path>]    print the districts of a repo and exit
+//   node server.js --print-architecture [<path>] print a repo's architecture model (JSON) and exit
 //   --preview-url http://localhost:5173/          the project's own web page, shown on the board
 //                                                (or "preview": {"url": ...} in <repo>/.thinking-glasses.json)
 //   "model": "out/thing.glb" in <repo>/.thinking-glasses.json   the project's 3D output, on the pedestal
@@ -54,6 +55,15 @@ if (flag("--print-inventory")) {
     console.log(`  lot ${d.lot}  side ${String(d.side).padStart(2)}  files ${String(d.files).padStart(3)}  ${d.id.padEnd(28)} ${d.path || "(root)"}  "${d.name}"`);
   }
   console.log(`  total files: ${s.totalFiles} in ${s.districts.length} districts`);
+  process.exit(0);
+}
+
+if (flag("--print-architecture")) {
+  const i = args.indexOf("--print-architecture");
+  const target = args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : opt("--repo", path.join(__dirname, ".."));
+  const { buildArchitectureModel, loadClaims } = require("./lib/archmodel");
+  const inv = new Inventory(target);
+  console.log(JSON.stringify(buildArchitectureModel(inv.root, inv.districts(), { claims: loadClaims(inv.root) }), null, 2));
   process.exit(0);
 }
 
