@@ -33,6 +33,7 @@ import {TGArchitectureModelScenario} from "./TGArchitectureModelScenario"
 import {TGArchitectureShowcaseScenario} from "./TGArchitectureShowcaseScenario"
 import {TGEnlargedAndMoveScenario} from "./TGEnlargedAndMoveScenario"
 import {TGEnlargedShowcaseScenario} from "./TGEnlargedShowcaseScenario"
+import {TGSiteShotsShowcase} from "./TGSiteShotsShowcase"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -71,5 +72,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "show-talk", typename: TGTalkShowcaseScenario.getTypeName()},
     {id: "show-architecture", typename: TGArchitectureShowcaseScenario.getTypeName()},
     {id: "show-enlarged", typename: TGEnlargedShowcaseScenario.getTypeName()},
+    {id: "show-site-shots", typename: TGSiteShotsShowcase.getTypeName()},
   ]
 }
