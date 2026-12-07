@@ -365,7 +365,7 @@ export class ThinkingGlassesSideViews {
 
   private boardStatus(): string {
     const p = this.preview;
-    if (!p) return this.deps.isLive() ? "Waiting for the companion…" : "Replay has no project page. Go Live to see it.";
+    if (!p) return this.deps.isLive() ? "Waiting for the companion…" : "Demo has no project page. Go Live to see it.";
     if (!p.configured) return "This project names no web page (.thinking-glasses.json)";
     const shown = this.boardTextureVersion > 0 ? "capture #" + this.boardTextureVersion : "";
     if (p.status === "capturing") return shown ? "Capturing… showing " + shown : "Capturing the page…";

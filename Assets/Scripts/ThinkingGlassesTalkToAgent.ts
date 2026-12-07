@@ -25,7 +25,7 @@ import { InstructionRecord, applyStatus, instructionStatusRows, newInstructionId
 
 const CARD_W = 21;
 const LABEL_MAX = 40;
-export const REPLAY_NOT_SENT = "Replay is a script; nothing was sent.";
+export const REPLAY_NOT_SENT = "Demo is a script; nothing was sent.";
 export const LIVE_NOT_CONNECTED = "The companion is not connected, so nothing was sent. Type it in the agent's terminal.";
 
 /** What the city knows about the agent being talked to. */
@@ -208,7 +208,7 @@ export class ThinkingGlassesTalkToAgent {
       rows.push({ text: words ? "Send gives it exactly these words:" : "Say or type what to tell " + (parent ? "the parent agent" : "this worker"), accent: true });
       if (words) rows.push({ text: "“" + words + "”" });
       if (!parent && t.done) rows.push({ text: "It has finished. The bridge will pass this to the parent instead.", dim: true });
-      if (!this.deps.isLive()) rows.push({ text: "Replay is a script: nothing will be sent.", dim: true });
+      if (!this.deps.isLive()) rows.push({ text: "Demo is a script: nothing will be sent.", dim: true });
       buttons = [{ id: "send", label: "Send", disabled: !words }, { id: "cancel", label: "Cancel" }];
     } else {
       fieldHidden = true;

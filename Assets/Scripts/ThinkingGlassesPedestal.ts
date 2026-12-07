@@ -598,7 +598,7 @@ export class ThinkingGlassesPedestal {
     if (!e) {
       return [
         { text: "No 3D output yet", accent: true },
-        { text: this.deps.isLive() ? "Waiting for the companion…" : "Replay has no project model. Go Live to see it.", dim: true },
+        { text: this.deps.isLive() ? "Waiting for the companion…" : "Demo has no project model. Go Live to see it.", dim: true },
       ];
     }
     const source = (e.repo ? "From " + e.repo : "From the project") + (e.path ? " · " + e.path : "");

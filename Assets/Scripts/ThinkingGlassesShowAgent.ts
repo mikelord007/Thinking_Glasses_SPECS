@@ -212,7 +212,7 @@ export class ThinkingGlassesShowAgent {
       frame.kind + " " + frame.width + "x" + frame.height + " (" + kb + " KB) " + JSON.stringify(message.context));
     if (!sent) {
       pending.state = "handoff";
-      pending.detail = this.deps.isLive() ? "The companion is not connected. Type it in the agent's terminal (the picture cannot go that way)." : "Replay sends nothing. In Live this goes to the parent agent with the picture.";
+      pending.detail = this.deps.isLive() ? "The companion is not connected. Type it in the agent's terminal (the picture cannot go that way)." : "Demo sends nothing. In Live this goes to the parent agent with the picture.";
     }
     if (this.onBoardNote) this.onBoardNote("");
     this.render();

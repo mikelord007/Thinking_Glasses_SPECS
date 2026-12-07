@@ -82,7 +82,7 @@ export const AssetPaths = {
 
 /** Fixed strings shown by the mode bar. */
 export const ModeLabels = {
-  replay: "Replay",
+  replay: "Demo",
   live: "Live",
   liveConnecting: "Live: connecting...",
   liveDisconnected: "Live: disconnected",

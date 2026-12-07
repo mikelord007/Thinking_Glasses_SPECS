@@ -138,7 +138,7 @@ export class TGRadialMenuScenario extends Scenario {
       expect(menu.isOpen(), "Session does not open the wheel").toBe(false)
       expect(menu.isSessionOpen(), "the Session card is open").toBe(true)
       const rows = menu.getSessionCard().getRowTexts().join(" | ")
-      expect(rows.indexOf("Replay") >= 0, `the Session card shows the mode (${rows})`).toBe(true)
+      expect(rows.indexOf("Demo") >= 0, `the Session card shows the mode (${rows})`).toBe(true)
       expect(menu.getSessionCard().getButtonIds().join(","), "Start Replay and Go Live").toBe("replay,live")
       await interactor.pinch("MenuLauncher")
       expect(menu.isSessionOpen(), "the launcher closes the Session card").toBe(false)

@@ -37,7 +37,7 @@ export class TGReadCityScenario extends Scenario {
 
     // --- Start Replay through the real menu: launcher, Session, Start Replay ------------
     await startReplay(interactor, main)
-    expect(main.getModeLabelText(), "mode label").toBe("Replay")
+    expect(main.getModeLabelText(), "mode label").toBe("Demo")
 
     // --- One parent at the town square, three workers at their own buildings -------------
     expect(main.hasParent(), "parent exists").toBe(true)

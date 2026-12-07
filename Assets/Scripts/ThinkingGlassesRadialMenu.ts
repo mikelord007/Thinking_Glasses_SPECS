@@ -259,7 +259,7 @@ export class ThinkingGlassesRadialMenu {
 
   // ---- State pushed by Main ----------------------------------------------------------
 
-  /** The session's mode and what to say about it ("Replay", "Live: connecting..." ...). */
+  /** The session's mode and what to say about it ("Demo", "Live: connecting..." ...). */
   setSession(modeLabel: string, activeMode: "replay" | "live", connection: string): void {
     this.modeLabel = modeLabel;
     this.activeMode = activeMode;
@@ -516,7 +516,7 @@ export class ThinkingGlassesRadialMenu {
   }
 
   private renderSession(): void {
-    const rows = [{ text: this.modeLabel || "Replay", accent: true }];
+    const rows = [{ text: this.modeLabel || "Demo", accent: true }];
     rows.push({
       text: this.connection || (this.activeMode === "live" ? "Following the bridge" : "A recorded session, played on the glasses"),
       accent: false,
@@ -525,7 +525,7 @@ export class ThinkingGlassesRadialMenu {
       title: "Session",
       rows: rows,
       buttons: [
-        { id: "replay", label: "Start Replay" },
+        { id: "replay", label: "Start Demo" },
         { id: "live", label: "Go Live" },
       ],
     });

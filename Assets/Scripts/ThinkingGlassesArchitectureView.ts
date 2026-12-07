@@ -726,7 +726,7 @@ export class ThinkingGlassesArchitectureView {
     if (!this.event) {
       return this.deps.isLive()
         ? ["Waiting for the architecture", "The companion sends it after scanning the repository."]
-        : ["No architecture in Replay", "Go Live with the companion to see how this project is built."];
+        : ["No architecture in Demo", "Go Live with the companion to see how this project is built."];
     }
     return ["No parts found yet", "The companion found no relations between the project's folders."];
   }
