@@ -158,5 +158,10 @@
   },
   "enabledMcpjsonServers": [
     "thinking-glasses"
-  ]
+  ],
+  "permissions": {
+    "allow": [
+      "mcp__thinking-glasses"
+    ]
+  }
 }

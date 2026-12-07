@@ -128,6 +128,7 @@ test("channel: a message no turn picks up falls back to the next prompt, and say
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(statuses.at(-1).state, "waiting");
   assert.match(statuses.at(-1).detail, /did not start on the channel message/);
+  assert.doesNotMatch(statuses.at(-1).detail, /get_room_context/); // no pictures came with this one
   const out = await hook("UserPromptSubmit", { prompt: "hello" });
   assert.match(out.hookSpecificOutput.additionalContext, /Paint it red/);
 });

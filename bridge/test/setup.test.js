@@ -15,6 +15,7 @@ test("setup: a bare project gets the hooks, the wake-up hook and the MCP server"
   const mcp = read(path.join(root, ".mcp.json"));
   assert.deepEqual(mcp, { mcpServers: { "thinking-glasses": { type: "http", url: "http://127.0.0.1:8799/mcp" } } });
   assert.deepEqual(settings.enabledMcpjsonServers, ["thinking-glasses"]);
+  assert.deepEqual(settings.permissions, { allow: ["mcp__thinking-glasses"] });
   const stop = settings.hooks.Stop[0].hooks;
   assert.deepEqual(stop[0], { type: "http", url: "http://127.0.0.1:8799/hook/claude", timeout: 600 });
   assert.equal(stop[1].asyncRewake, true);
@@ -42,7 +43,7 @@ test("setup: unrelated settings, hooks and MCP servers are kept; running it twic
   fs.writeFileSync(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { db: { command: "db-mcp" }, "thinking-glasses": { type: "http", url: "http://127.0.0.1:1/mcp" } } }));
   setupProject(root, { port: 8787, bridgeDir: "/b" });
   const s = read(path.join(root, ".claude", "settings.json"));
-  assert.deepEqual(s.permissions, { allow: ["Bash(npm test)"] });
+  assert.deepEqual(s.permissions, { allow: ["Bash(npm test)", "mcp__thinking-glasses"] });
   assert.deepEqual(s.enabledMcpjsonServers, ["db", "thinking-glasses"]);
   assert.deepEqual(s.hooks.Stop[0], { hooks: [mine] }); // the old copy of ours is gone, theirs stays
   assert.equal(s.hooks.Stop.length, 2);

@@ -72,6 +72,11 @@ function mergeSettings(existing, { port, bridgeDir }) {
   // Use the project's MCP server without a prompt (Claude Code ignores this in a folder it does not trust).
   const enabled = Array.isArray(out.enabledMcpjsonServers) ? out.enabledMcpjsonServers : [];
   if (!enabled.includes(SERVER)) out.enabledMcpjsonServers = [...enabled, SERVER];
+  // Its tools run without a permission prompt: they only screenshot loopback pages, copy a model file
+  // from the project, return the wearer's captures and record verified architecture labels.
+  const perms = out.permissions && typeof out.permissions === "object" ? out.permissions : {};
+  const allow = Array.isArray(perms.allow) ? perms.allow : [];
+  if (!allow.includes(`mcp__${SERVER}`)) out.permissions = { ...perms, allow: [...allow, `mcp__${SERVER}`] };
   return out;
 }
 

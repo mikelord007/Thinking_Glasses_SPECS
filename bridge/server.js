@@ -275,7 +275,7 @@ wss.on("connection", (ws, req) => {
 
 server.listen(PORT, HOST, () => {
   log(`bridge listening ws://${HOST}:${PORT}/  (http fallback: GET /poll, POST /answer)`);
-  log(`MCP server running at ${MCP_URL}  (show_web, show_model, clear_output, get_room_context, list_room_contexts; Claude Code channel)`);
+  log(`MCP server running at ${MCP_URL}  (show_web, show_model, clear_output, get_room_context, list_room_contexts, describe_architecture; Claude Code channel)`);
   log(`set up a project once with: node ${path.join(__dirname, "setup.js")} <project path>${PORT !== 8787 ? ` --port ${PORT}` : ""}`);
   if (flag("--simulate")) runSimulation(city, log);
   const repoArg = opt("--repo", null);

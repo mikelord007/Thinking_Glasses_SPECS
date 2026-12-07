@@ -469,7 +469,7 @@ class ClaudeAdapter {
 
   _park(item) {
     this.waiting.push(item);
-    const kept = item.room ? " The pictures are saved in the project, and the agent can also fetch them with get_room_context." : "";
+    const kept = keptWords(item);
     const n = this.channel ? this.channel(channelContent(item), { instruction_id: safeMetaId(item.id) }) : 0;
     if (n > 0) {
       item.channelAt = Date.now();
@@ -505,7 +505,7 @@ class ClaudeAdapter {
     item.channelAt = 0;
     this.log("claude channel message started no turn", item.id);
     this.channelWorks = false;
-    this._status(item.id, "waiting", item.text, this._detail(item, "Saved: Claude is idle and did not start on the channel message (the session was not started with the channel on). It is given with the next thing you type in Claude's terminal"));
+    this._status(item.id, "waiting", item.text, this._detail(item, "Saved: Claude is idle and did not start on the channel message (the session was not started with the channel on). It is given with the next thing you type in Claude's terminal") + keptWords(item));
   }
 
   /** The oldest saved instruction that is not out on the channel right now. */
@@ -631,6 +631,11 @@ function continueWith(text, room = null, target = null, { late = false } = {}) {
  * A worker's model and whose it is: the model its Agent call named, else the one
  * its own transcript shows, else the session's model labelled as the default.
  */
+/** For a saved instruction's detail: the pictures are not lost. */
+function keptWords(item) {
+  return item.room && item.room.images.length ? " The pictures are saved in the project, and the agent can also fetch them with get_room_context." : "";
+}
+
 /** The sentence telling the parent that a message was meant for one of its subagents. */
 function addressee(target) {
   if (!target || target.kind === "parent") return "";
