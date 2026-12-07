@@ -23,6 +23,7 @@ class RepoViews {
     this.architecture = null;
     this.previewTimer = null;
     this.viewsTimer = null;
+    this.stale = false; // an edit was announced but not yet seen on disk
   }
 
   /** A session was bound to a repository (or to none). */
@@ -52,15 +53,23 @@ class RepoViews {
   /** Watch the outgoing city events for the moments that make a view stale. */
   observe(event) {
     if (!this.root || !event) return;
-    const edited = (event.type === "agent_activity" && event.action === "edit") || event.type === "file_touch" || event.type === "file_added" || event.type === "file_removed";
-    if (edited) {
-      if (this.preview.isConfigured()) {
-        clearTimeout(this.previewTimer);
-        this.previewTimer = setTimeout(() => this.refreshPreview("edit"), PREVIEW_AFTER_EDIT_MS);
-      }
-      this._scheduleViews();
-    }
+    // An agent's "edit" activity is sent when the edit starts; the file may not be written yet.
+    // It only marks the page as stale: the screenshot waits for edited() or for the turn to end.
+    if (event.type === "agent_activity" && event.action === "edit") this.stale = true;
+    if (event.type === "file_touch" || event.type === "file_added" || event.type === "file_removed") this.edited();
+    if (event.type === "agent_activity" && event.action === "idle" && this.stale) this.edited();
     if (event.type === "repo_op" && event.ok) this._scheduleViews();
+  }
+
+  /** A change is on disk now: re-read what shows the project's state, shortly. */
+  edited() {
+    if (!this.root) return;
+    this.stale = false;
+    if (this.preview.isConfigured()) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = setTimeout(() => this.refreshPreview("edit"), PREVIEW_AFTER_EDIT_MS);
+    }
+    this._scheduleViews();
   }
 
   _scheduleViews() {
@@ -107,7 +116,8 @@ class RepoViews {
     const s = this.preview.state();
     return {
       type: "preview_update", configured: !!s.configured, status: s.status, version: s.version,
-      image: s.version > 0 ? `/preview/${s.version}.png` : "", pageUrl: s.pageUrl || "",
+      // The query makes each capture a new address: version numbers restart with the bridge, and a client may cache by URL.
+      image: s.version > 0 ? `/preview/${s.version}.png?t=${s.capturedAt}` : "", pageUrl: s.pageUrl || "",
       width: s.width, height: s.height, capturedAt: s.capturedAt, error: s.error || "",
       selector: s.selector || "", background: s.background || "",
     };

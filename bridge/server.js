@@ -85,6 +85,7 @@ const claude = new ClaudeAdapter(city, log, {
 });
 views = new RepoViews({ emit, log, dir: path.join(logDir, "preview"), districts: () => city.districts });
 city.onReset = ({ root }) => views.attach(root, { previewUrl: opt("--preview-url", null) });
+city.onEdited = () => views.edited();
 
 /** A fresh instruction confirmed in the Lens goes to whichever provider owns the session. */
 function instruct(msg) {

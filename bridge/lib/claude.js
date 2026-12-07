@@ -280,7 +280,11 @@ class ClaudeAdapter {
 }
 
 function continueWith(text) {
-  return { decision: "block", reason: `New instruction from the user, sent from Thinking Glasses: ${text}` };
+  // Claude reads this as hook feedback, so it says plainly who is asking and through what.
+  return {
+    decision: "block",
+    reason: `The user has just confirmed a new instruction for you in Thinking Glasses, the companion app this session reports to through its hooks. Their instruction: "${text}" Please carry it out now as their next request.`,
+  };
 }
 
 function isHarnessNotice(prompt) {

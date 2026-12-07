@@ -46,6 +46,7 @@ function agentFile(city, inv, agentId, isParent, rel, action) {
 function agentFileDone(city, inv, agentId, rel) {
   if (!rel || !inv) return;
   inv.noteAgentEdit(rel);
+  if (city.onEdited) city.onEdited(rel); // the edit is on disk now (views that show the result re-read)
   if (!inv.exists(rel)) {
     const gone = inv.remove(rel);
     if (gone) city.removeFile(gone.district, gone.path);
