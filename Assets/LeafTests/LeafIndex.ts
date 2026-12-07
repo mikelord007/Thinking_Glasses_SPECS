@@ -19,6 +19,8 @@ import {TGThemeScenario} from "./TGThemeScenario"
 import {TGThemeShowcaseScenario} from "./TGThemeShowcaseScenario"
 import {TGPedestalScenario} from "./TGPedestalScenario"
 import {TGLivePedestalScenario} from "./TGLivePedestalScenario"
+import {TGShowAgentScenario} from "./TGShowAgentScenario"
+import {ShowAgentReviewShowcase} from "./TGShowAgentReviewShowcase"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -39,9 +41,11 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c11-themes", typename: TGThemeScenario.getTypeName()},
     {id: "c12-pedestal", typename: TGPedestalScenario.getTypeName()},
     {id: "c13-replay-cues", typename: TGReplayCuesScenario.getTypeName()},
+    {id: "c14-show-agent", typename: TGShowAgentScenario.getTypeName()},
     {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
     {id: "live-pedestal", typename: TGLivePedestalScenario.getTypeName()},
     {id: "show-effects", typename: TGEffectsShowcaseScenario.getTypeName()},
     {id: "show-theme", typename: TGThemeShowcaseScenario.getTypeName()},
+    {id: "show-agent-review", typename: ShowAgentReviewShowcase.getTypeName()},
   ]
 }

@@ -3,8 +3,9 @@
  * with a web page (see bridge/README.md). Not part of the self-contained regression set.
  *
  * The whole loop with nothing injected:
- *   see the project's real page on the board -> sample the door's colour from the room
- *   picture -> say "door" -> confirm -> the instruction goes to the real parent agent ->
+ *   see the project's real page on the board -> "Show agent" -> mark the door in the sample
+ *   room picture -> say "door" -> "Page colour" -> Send -> the instruction (with the picture)
+ *   goes to the real parent agent ->
  *   the agent edits the page -> the companion takes a new screenshot -> the board shows the
  *   new page and its measured background equals the sampled colour.
  */
@@ -15,6 +16,7 @@ import {TGInteractor, getMain, waitForMainStarted} from "./ThinkingGlassesLeafHe
 import {sameColor} from "../Scripts/ThinkingGlassesColorSampler"
 
 const BRIDGE = "127.0.0.1:8799"
+const roomFixture = requireAsset("../Textures/RoomFixture.png") as Texture
 
 @component
 export class TGLiveColorLoopScenario extends Scenario {
@@ -24,6 +26,7 @@ export class TGLiveColorLoopScenario extends Scenario {
     const interactor = new TGInteractor()
     await waitForMainStarted(main)
     const views = main.getViews()
+    const show = views.getShowAgent()
 
     main.goLiveAt(BRIDGE)
     await waitUntil(() => main.getDistrictCount() > 0 && main.hasParent(), 30000, () => `no live session from ${BRIDGE} (label: ${main.getModeLabelText()})`)
@@ -38,20 +41,24 @@ export class TGLiveColorLoopScenario extends Scenario {
     expect(before.length, "the companion measured the page background").toBe(7)
     await sleep(1500)
 
-    // --- Sample the door, name it, confirm -----------------------------------------------------
+    // --- Mark the door, name it, Page colour, Send ---------------------------------------------
     await interactor.pinch("WebBoardButton1")
-    await waitUntil(() => views.getColorRows().length > 0, 3000, () => "colour card did not open")
-    views.sampleAt(141 / 768, 1 - 227 / 512)
+    await waitUntil(() => show.isPictureReady(), 5000, () => "Show-the-agent card has no picture")
+    show.useTestPicture(roomFixture, "Test picture: the sample room, not the camera")
+    show.setBoxSize("S")
+    show.markAt(141 / 768, 1 - 295 / 512)
     await sleep(200)
-    const door = views.getSampledHex()
-    expect(sameColor(door, before), `the sampled colour ${door} differs from the page's ${before}`).toBe(false)
-    await waitUntil(() => views.getColorCard().getField() !== null, 3000, () => "label field never initialised")
-    views.getColorCard().getField()!.simulateVoiceResult("door", true)
+    const door = show.getMarkedHex()
+    expect(sameColor(door, before), `the marked colour ${door} differs from the page's ${before}`).toBe(false)
+    await waitUntil(() => show.getCard().getField() !== null, 3000, () => "field never initialised")
+    show.getCard().getField()!.simulateVoiceResult("door", true)
     await sleep(1200)
-    await interactor.pinch("ColorCardButton0")
-    await waitUntil(() => ["sent", "queued", "handoff", "failed"].indexOf(views.getInstructionState()) >= 0, 20000, () => `no instruction_status (state: ${views.getInstructionState()})`)
-    const state = views.getInstructionState()
-    print(`[TG-LIVE] instruction "${views.getInstructionText()}" -> ${state}`)
+    await interactor.pinch("ShowAgentCardButton2")
+    await waitUntil(() => show.isDraftReady(), 5000, () => "picture never prepared")
+    await interactor.pinch("ShowAgentCardButton0")
+    await waitUntil(() => ["sent", "queued", "handoff", "failed"].indexOf(show.getInstructionState()) >= 0, 20000, () => `no instruction_status (state: ${show.getInstructionState()})`)
+    const state = show.getInstructionState()
+    print(`[TG-LIVE] instruction "${show.getInstructionText()}" -> ${state} | ${show.getRows().join(" | ")}`)
     expect(state === "sent" || state === "queued", `the agent took the instruction (state: ${state})`).toBe(true)
 
     // --- The agent edits, the companion re-captures, the board shows it -------------------------

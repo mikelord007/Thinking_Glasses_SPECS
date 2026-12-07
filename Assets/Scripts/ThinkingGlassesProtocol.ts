@@ -291,12 +291,41 @@ export interface AnswerMessage {
   requestId: string;
   answer: string;
 }
+/** A picture sent with an instruction: the whole frozen frame, or the marked part of it. */
+export interface InstructionAttachment {
+  kind: "frame" | "crop";
+  mime: "image/jpeg";
+  /** Base64, no "data:" prefix. */
+  data: string;
+  width: number;
+  height: number;
+}
+export type SurfaceOrientation = "horizontal" | "vertical" | "sloped";
+/** What the glasses measured about the marked thing. A field is present only when it was really measured. */
+export interface InstructionContext {
+  /** Marked box, normalised 0..1 in the frame, origin top-left. */
+  region?: { x: number; y: number; w: number; h: number };
+  /** Average colour of the marked box, "#RRGGBB". */
+  color?: string;
+  /** Glasses to the marked surface. */
+  distanceCm?: number;
+  /** Real-world size of the marked box at the surface. */
+  widthCm?: number;
+  heightCm?: number;
+  surface?: SurfaceOrientation;
+  /** "preview" in the Lens Studio simulator (a simulated room). */
+  source: "glasses" | "preview";
+  /** Short honest caveats. */
+  notes?: string[];
+}
 /** A fresh instruction for an agent (not an answer to a question). */
 export interface InstructionMessage {
   type: "instruction";
   id: string;
   agentId: string;
   text: string;
+  attachments?: InstructionAttachment[];
+  context?: InstructionContext;
 }
 export interface PreviewRefreshMessage {
   type: "preview_refresh";

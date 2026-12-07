@@ -1,10 +1,10 @@
 /**
  * ThinkingGlassesSideViews - everything that stands beside the city: the dock of
- * view controls, the web output board, the colour-from-the-room card, the git
+ * view controls, the web output board, the "Show the agent" card, the git
  * railway and the architecture links.
  *
- * Owns: those views, which of them is open, and the colour -> instruction flow
- * (sample, confirm, send, report what became of it).
+ * Owns: those views and which of them is open. The "Show the agent" flow itself
+ * (picture, mark, words, review, send) lives in ThinkingGlassesShowAgent.
  *
  * Expects: side events from Main (handle), update() every frame, and the city
  * controller / state for positions and names. It sends messages through the
@@ -22,20 +22,19 @@ import { ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { ThinkingGlassesGitRailway } from "./ThinkingGlassesGitRailway";
 import { ThinkingGlassesArchitectureOverlay } from "./ThinkingGlassesArchitectureOverlay";
-import { ColorSampler, hexOf, instructionFor, sameColor } from "./ThinkingGlassesColorSampler";
+import { sameColor } from "./ThinkingGlassesColorSampler";
+import { ThinkingGlassesShowAgent } from "./ThinkingGlassesShowAgent";
 import { ExitOutcome, SoundMode, ThinkingGlassesEffects } from "./ThinkingGlassesEffects";
 import { CITY_W, parentSpotLocal } from "./ThinkingGlassesCityLayout";
 import { RepoOpEvent } from "./ThinkingGlassesProtocol";
 import { ThinkingGlassesPedestal } from "./ThinkingGlassesPedestal";
 import { THEMES, ThemeId, isThemeId } from "./ThinkingGlassesTheme";
 
-const roomFixture = requireAsset("../Textures/RoomFixture.png") as Texture;
-
-export type DockView = "web" | "color" | "git" | "model" | "architecture" | "settings";
+export type DockView = "web" | "show" | "git" | "model" | "architecture" | "settings";
 
 const DOCK_ITEMS: { id: DockView; label: string; name: string; w: number }[] = [
   { id: "web", label: "Web", name: "DockWeb", w: 3.9 },
-  { id: "color", label: "Color", name: "DockColor", w: 4.7 },
+  { id: "show", label: "Show agent", name: "DockShowAgent", w: 7.2 },
   { id: "git", label: "Git", name: "DockGit", w: 3.5 },
   { id: "model", label: "3D", name: "DockModel", w: 3.2 },
   { id: "architecture", label: "Architecture", name: "DockArchitecture", w: 8.4 },
@@ -45,7 +44,7 @@ const DOCK_BUTTON_H = 3;
 const DOCK_GAP = 0.3;
 const DOCK_PAD_X = 0.4;
 const DOCK_PAD_Y = 0.5;
-const DOCK_W = 32; // 3.9 + 4.7 + 3.5 + 3.2 + 8.4 + 6.0 + 5 * 0.3 + 2 * 0.4
+const DOCK_W = 34.5; // 3.9 + 7.2 + 3.5 + 3.2 + 8.4 + 6.0 + 5 * 0.3 + 2 * 0.4
 const DOCK_H = DOCK_BUTTON_H + 2 * DOCK_PAD_Y;
 const MODE_BAR_H = 6;
 /** The dock lies flatter than the mode bar, like the front lip of a console. */
@@ -56,13 +55,10 @@ const DOCK_BORDER = new vec4(0.85, 0.94, 1.0, 0.75);
 const TEXT_ON = new vec4(1.0, 0.78, 0.35, 1);
 const TEXT_OFF = new vec4(1, 1, 1, 1);
 
-/** Bottom centre of the output stand (board and colour card), city-local cm: left of the city. */
+/** Bottom centre of the output stand (board and Show-the-agent card), city-local cm: left of the city. */
 const STAND_LOCAL = new vec3(-(CITY_W / 2 + 12), 1, 3);
 const BOARD_W = 21;
 const BOARD_IMAGE_H = 12.9;
-const COLOR_W = 21;
-const COLOR_IMAGE_H = 12.9;
-const SENT_HOLD_SEC = 2.6;
 /** Bottom centre of the settings card, city-local cm. */
 const SETTINGS_LOCAL = new vec3(-10, 14, -2); // over the left of the city: clear of the boards, the question card and the 3D plate
 
@@ -92,14 +88,6 @@ export interface SideViewDeps {
   isLive: () => boolean;
 }
 
-interface PendingInstruction {
-  id: string;
-  text: string;
-  hex: string;
-  state: string; // "" (not sent) | sending | sent | queued | handoff | failed
-  detail: string;
-}
-
 export class ThinkingGlassesSideViews {
   /** A setting changed (also called once at start with the stored values). */
   onSettingsChanged: ((settings: Settings) => void) | null = null;
@@ -108,7 +96,7 @@ export class ThinkingGlassesSideViews {
   private dockRoot!: SceneObject;
   private dockLabels: { [id: string]: ElementContent } = {};
   private board: ThinkingGlassesInfoCard;
-  private colorCard: ThinkingGlassesInfoCard;
+  private show: ThinkingGlassesShowAgent;
   private railway: ThinkingGlassesGitRailway;
   private overlay: ThinkingGlassesArchitectureOverlay;
   private pedestal: ThinkingGlassesPedestal;
@@ -131,18 +119,6 @@ export class ThinkingGlassesSideViews {
   private loadingVersion: number = 0;
   private boardNote: string = "";
 
-  // Colour card.
-  private colorOpen: boolean = false;
-  private sampler: ColorSampler = new ColorSampler();
-  private roomTexture: Texture | null = null;
-  private roomNote: string = "";
-  private sampled: { hex: string; rgb: vec3; u: number; v: number } | null = null;
-  private objectLabel: string = "";
-  private pending: PendingInstruction | null = null;
-  private lastInstruction: PendingInstruction | null = null;
-  private sentTimer: number = 0;
-  private instructionSeq: number = 0;
-
   constructor(deps: SideViewDeps) {
     this.deps = deps;
     this.buildDock();
@@ -153,22 +129,24 @@ export class ThinkingGlassesSideViews {
     this.board.onClose = () => this.setBoardOpen(false);
     this.board.onButton = (id) => {
       if (id === "refresh") this.refreshPreview();
-      else if (id === "color") this.openColor();
+      else if (id === "show") this.openShow();
     };
 
-    this.colorCard = new ThinkingGlassesInfoCard(deps.uiRoot, "ColorCard", {
-      width: COLOR_W, rows: 3, buttons: 2, viewDistanceCm: 85,
-      image: { height: COLOR_IMAGE_H, pinchable: true }, field: { placeholder: "What is it? Say or type: door" },
+    this.show = new ThinkingGlassesShowAgent({
+      uiRoot: deps.uiRoot,
+      camera: deps.camera,
+      standWorld: () => this.deps.city.localToWorld(STAND_LOCAL),
+      getFeed: deps.getFeed,
+      isLive: deps.isLive,
     });
-    this.colorCard.onClose = () => this.closeColor(true);
-    this.colorCard.onImagePinched = (u, v) => this.sampleAt(u, v);
-    this.colorCard.onFieldChanged = (text) => {
-      this.objectLabel = text;
-      this.renderColor();
+    this.show.onOpenChanged = () => this.renderDock();
+    this.show.onBoardNote = (note) => {
+      this.boardNote = note;
+      this.renderBoard();
     };
-    this.colorCard.onButton = (id) => {
-      if (id === "use") this.confirmColor();
-      else if (id === "frame") this.freezeRoom();
+    // A page-colour instruction is on its way: show the page it will change.
+    this.show.onSteppedAside = () => {
+      if (this.preview && this.preview.configured) this.setBoardOpen(true);
     };
 
     this.railway = new ThinkingGlassesGitRailway(deps.cityRoot, deps.material);
@@ -215,7 +193,8 @@ export class ThinkingGlassesSideViews {
         this.onArchitecture(e);
         break;
       case "instruction_status":
-        this.onInstructionStatus(e);
+        this.show.handleStatus(e);
+        this.renderBoard();
         break;
       case "repo_op":
         this.onRepoOp(e);
@@ -238,9 +217,7 @@ export class ThinkingGlassesSideViews {
     this.boardTextureVersion = 0;
     this.loadingVersion = 0;
     this.boardNote = "";
-    this.pending = null;
-    this.lastInstruction = null;
-    this.sentTimer = 0;
+    this.show.reset();
     this.selectCommit("");
     this.railway.setGraph({ type: "git_graph", seq: 0, state: "no-git", branch: "", detached: false, truncated: false, lanes: 1, commits: [] });
     this.overlay.setEdges([]);
@@ -249,7 +226,6 @@ export class ThinkingGlassesSideViews {
     this.effects.clear();
     this.opLog = [];
     this.renderBoard();
-    this.renderColor();
   }
 
   update(dt: number): void {
@@ -258,23 +234,16 @@ export class ThinkingGlassesSideViews {
     this.overlay.update(dt, camera);
     this.effects.update(dt, camera);
     this.pedestal.update(dt);
-    if (this.sentTimer > 0) {
-      this.sentTimer -= dt;
-      if (this.sentTimer <= 0) {
-        // The instruction is on its way: step aside and show the page it will change.
-        this.closeColor(false);
-        if (this.preview && this.preview.configured) this.setBoardOpen(true);
-      }
-    }
+    this.show.update(dt);
   }
 
   // ---- Dock --------------------------------------------------------------------
 
   toggle(view: DockView): void {
     if (view === "web") this.setBoardOpen(!this.boardOpen);
-    else if (view === "color") {
-      if (this.colorOpen) this.closeColor(true);
-      else this.openColor();
+    else if (view === "show") {
+      if (this.show.isOpen()) this.show.close();
+      else this.openShow();
     } else if (view === "git") this.setRailwayVisible(!this.railway.isVisible());
     else if (view === "architecture") this.setArchitectureActive(!this.overlay.isActive());
     else if (view === "settings") this.setSettingsOpen(!this.settingsOpen);
@@ -284,7 +253,7 @@ export class ThinkingGlassesSideViews {
 
   isViewOn(view: DockView): boolean {
     if (view === "web") return this.boardOpen;
-    if (view === "color") return this.colorOpen;
+    if (view === "show") return this.show.isOpen();
     if (view === "git") return this.railway.isVisible();
     if (view === "architecture") return this.overlay.isActive();
     if (view === "model") return this.pedestal.isOpen();
@@ -351,8 +320,8 @@ export class ThinkingGlassesSideViews {
       this.loadPreviewImage(e.version, e.image);
     }
     // The page now shows the colour that was asked for: say so.
-    const last = this.lastInstruction;
-    if (last && e.status === "ok" && e.background && sameColor(e.background, last.hex)) {
+    const asked = this.show.getLastPageColor();
+    if (asked && e.status === "ok" && e.background && sameColor(e.background, asked)) {
       this.boardNote = "Page background is now " + e.background.toUpperCase() + ", as sampled";
     }
     this.renderBoard();
@@ -395,7 +364,7 @@ export class ThinkingGlassesSideViews {
   }
 
   private setBoardOpen(open: boolean): void {
-    if (open && this.colorOpen) this.closeColor(true);
+    if (open && this.show.isOpen()) this.show.close();
     const opening = open && !this.boardOpen;
     this.boardOpen = open;
     this.renderBoard();
@@ -429,132 +398,19 @@ export class ThinkingGlassesSideViews {
       rows: rows,
       image: this.boardTexture,
       imageAspect: p && p.width > 0 && p.height > 0 ? p.width / p.height : 1.5,
-      buttons: [{ id: "refresh", label: "Refresh", disabled: !live }, { id: "color", label: "Color from room" }],
+      buttons: [{ id: "refresh", label: "Refresh", disabled: !live }, { id: "show", label: "Show agent" }],
     });
   }
 
-  // ---- Colour from the room ------------------------------------------------------
+  // ---- Show the agent ----------------------------------------------------------------
 
-  private openColor(): void {
+  private openShow(): void {
     if (this.boardOpen) {
       this.boardOpen = false;
       this.renderBoard();
     }
-    const opening = !this.colorOpen;
-    this.colorOpen = true;
-    this.sentTimer = 0;
-    if (opening) {
-      this.sampled = null;
-      this.pending = null;
-      if (!this.roomTexture) this.freezeRoom();
-    }
-    this.renderColor();
-    if (opening) this.colorCard.setPose(this.deps.city.localToWorld(STAND_LOCAL), this.deps.camera.getTransform().getWorldPosition());
+    this.show.open();
     this.renderDock();
-  }
-
-  private closeColor(reopenNothing: boolean): void {
-    if (!this.colorOpen) return;
-    this.colorOpen = false;
-    this.sentTimer = 0;
-    this.renderColor();
-    this.renderDock();
-    if (reopenNothing) return;
-  }
-
-  /** Freeze one frame of the room: the colour camera on the glasses, a labelled sample picture in Lens Studio. */
-  private freezeRoom(): void {
-    this.sampled = null;
-    this.pending = null;
-    const frozen = this.sampler.freeze(roomFixture, (texture, note) => {
-      // The camera delivered its frame a moment later.
-      this.roomTexture = texture;
-      this.roomNote = note;
-      this.renderColor();
-    });
-    this.roomTexture = frozen.texture;
-    this.roomNote = frozen.note;
-    this.renderColor();
-  }
-
-  /** Sample a small patch at (u, v) of the frozen picture (0..1, v up). */
-  sampleAt(u: number, v: number): void {
-    if (!this.colorOpen || !this.roomTexture) return;
-    const rgb = this.sampler.sample(u, v);
-    if (!rgb) return;
-    this.sampled = { hex: hexOf(rgb), rgb: rgb, u: u, v: v };
-    this.pending = null;
-    this.sentTimer = 0;
-    this.renderColor();
-  }
-
-  private confirmColor(): void {
-    if (!this.sampled || (this.pending && this.pending.state !== "failed")) return;
-    const text = instructionFor(this.sampled.hex, this.objectLabel);
-    const id = "lens-" + Date.now() + "-" + ++this.instructionSeq;
-    const pending: PendingInstruction = { id: id, text: text, hex: this.sampled.hex, state: "sending", detail: "" };
-    this.pending = pending;
-    this.lastInstruction = pending;
-    this.boardNote = "";
-    const feed = this.deps.getFeed();
-    const sent = !!feed && feed.send({ type: "instruction", id: id, agentId: "parent", text: text });
-    if (!sent) {
-      // Nothing to hand it to: say so, and show the words to type.
-      pending.state = "handoff";
-      pending.detail = this.deps.isLive() ? "The companion is not connected. Type it in the agent's terminal." : "Replay sends nothing. In Live this goes to the parent agent.";
-    }
-    this.renderColor();
-  }
-
-  private onInstructionStatus(e: InstructionStatusEvent): void {
-    const p = this.pending && this.pending.id === e.id ? this.pending : this.lastInstruction && this.lastInstruction.id === e.id ? this.lastInstruction : null;
-    if (!p) return;
-    p.state = e.state;
-    p.detail = e.detail || "";
-    if (e.text) p.text = e.text;
-    if (e.state === "sent") {
-      this.boardNote = "Sent to the agent: " + p.hex + " as page background";
-      if (this.colorOpen && this.pending === p) this.sentTimer = SENT_HOLD_SEC;
-    } else if (e.state === "queued") {
-      this.boardNote = "Queued for the agent: " + p.hex + " as page background";
-    }
-    this.renderColor();
-    this.renderBoard();
-  }
-
-  private renderColor(): void {
-    if (!this.colorOpen) {
-      if (this.colorCard.isOpen()) this.colorCard.hide();
-      return;
-    }
-    const s = this.sampled;
-    const p = this.pending;
-    const rows: { text: string; accent?: boolean; dim?: boolean }[] = [];
-    if (!s) {
-      rows.push({ text: "Point at something and pinch to sample its colour", accent: true });
-      rows.push({ text: this.roomNote, dim: true });
-    } else if (!p) {
-      rows.push({ text: "Sampled " + s.hex + "  →  page background", accent: true });
-      rows.push({ text: "“" + instructionFor(s.hex, this.objectLabel) + "”" });
-      rows.push({ text: "One pinch on the button sends this to the parent agent", dim: true });
-    } else {
-      rows.push({ text: statusLine(p.state), accent: true });
-      rows.push({ text: "“" + p.text + "”" });
-      if (p.detail) rows.push({ text: p.detail, dim: true });
-    }
-    const busy = !!p && p.state !== "failed";
-    this.colorCard.show({
-      title: "Color from the room",
-      rows: rows,
-      image: this.roomTexture,
-      imageAspect: this.sampler.getAspect(),
-      marker: s ? { u: s.u, v: s.v } : null,
-      swatch: s ? s.rgb : null,
-      buttons: [
-        { id: "use", label: "Use as page background", disabled: !s || busy },
-        { id: "frame", label: "New frame", disabled: busy && p!.state === "sending" },
-      ],
-    });
   }
 
   // ---- Git railway ----------------------------------------------------------------
@@ -737,23 +593,9 @@ export class ThinkingGlassesSideViews {
   getPreviewBackground(): string {
     return this.preview ? this.preview.background : "";
   }
-  getColorRows(): string[] {
-    return this.colorCard.isOpen() ? this.colorCard.getRowTexts() : [];
-  }
-  getSampledHex(): string {
-    return this.colorOpen && this.sampled ? this.sampled.hex : "";
-  }
-  getColorCard(): ThinkingGlassesInfoCard {
-    return this.colorCard;
-  }
-  getInstructionText(): string {
-    return this.lastInstruction ? this.lastInstruction.text : "";
-  }
-  getInstructionId(): string {
-    return this.lastInstruction ? this.lastInstruction.id : "";
-  }
-  getInstructionState(): string {
-    return this.lastInstruction ? this.lastInstruction.state : "";
+  /** The "Show the agent" card and its flow. */
+  getShowAgent(): ThinkingGlassesShowAgent {
+    return this.show;
   }
   getRailway(): ThinkingGlassesGitRailway {
     return this.railway;
@@ -785,15 +627,6 @@ export class ThinkingGlassesSideViews {
       this.setLayer(child, layer);
     }
   }
-}
-
-function statusLine(state: string): string {
-  if (state === "sending") return "Sending…";
-  if (state === "sent") return "Sent to the parent agent";
-  if (state === "queued") return "Queued: the agent gets it after its current turn";
-  if (state === "handoff") return "Not sent. Type this in the agent's terminal:";
-  if (state === "failed") return "The agent did not take it";
-  return "";
 }
 
 function shortUrl(url: string): string {
