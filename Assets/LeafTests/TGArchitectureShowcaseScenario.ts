@@ -21,7 +21,8 @@ export class TGArchitectureShowcaseScenario extends Scenario {
     const send = (e: object) => main.injectEvent(JSON.stringify(e))
     if (main.isArchitectureOpen()) main.setArchitectureOpen(false)
     const pin = new CameraPin(this, main.camera)
-    pin.set(findSceneObjectByName("CityRoot").getTransform().getWorldPosition(), EYE_WORLD)
+    // The board opens in front of the wearer: look straight ahead (slightly down), not at the city.
+    pin.set(EYE_WORLD.add(new vec3(0, -8, -100)), EYE_WORLD)
 
     send({type: "session_start", provider: "claude", sessionId: "leaf-arch-show", task: "Explain the project", repo: "Thinking_Glasses_SPECS", buildings: [], seq: 0, districts: [
       {id: "bridge", name: "bridge", path: "bridge", lot: 1, side: 2, files: [file("bridge/server.js", 0), file("bridge/package.json", 1)]},
