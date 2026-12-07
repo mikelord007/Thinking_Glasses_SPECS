@@ -86,8 +86,8 @@ When the project exports a model, name it in the same `.thinking-glasses.json`:
 ```
 
 (or `{ "model": { "path": "out/thing.glb", "maxMB": 25 } }`; default limit 25 MB, at
-most 100). The Lens shows it on a pedestal to the right of the city (dock: **Model**),
-scaled to about 10 cm and turning slowly. The path must be relative and stay inside
+most 100). The Lens shows it on a pedestal to the right of the city (dock: **3D**),
+scaled to about 8 cm and turning slowly. The path must be relative and stay inside
 the project (also after following links). `.glb` is preferred; a `.gltf` is shown only
 when it is self-contained (buffers and images as `data:` URIs), otherwise the pedestal
 says to export a `.glb`.
@@ -139,6 +139,104 @@ Exclude more with a `.thinking-glasses.json` in the repo root:
 Lots and plots are stored in `bridge/.cache/city-<hash of the repo path>.json`
 so the city looks the same after a restart and when files are added. Delete
 that file to lay the city out from scratch.
+
+## In the Lens
+
+Under the mode bar (Replay / Live) is a dock; each control opens or closes one view.
+
+| Control | Opens |
+|---------|-------|
+| Web | The project's page as the last screenshot, its status and measured background. **Refresh** asks for a new one (Live only); **Color from room** opens the colour card. |
+| Color | The colour-from-the-room card (below). |
+| Git | The railway behind the city. |
+| 3D | The pedestal to the right of the city. |
+| Architecture | The links between districts, over the city. |
+| Settings | Sound, effects and theme. Stored for the next session. |
+
+**Agents.** Pinch a figure (or its activity chip) for its card: role, model (marked
+when it is only the session's default), what it is doing now, what it did last.
+
+**Colour from the room.** The card freezes one picture (**New frame** takes another).
+Pinch a point to sample it as `#RRGGBB`, optionally name the thing in the field
+("door"), and read the exact sentence: "Change the page background to #8C6851, sampled
+from the door." One pinch on **Use as page background** sends it to the parent agent;
+nothing is sent before that. The card then shows what happened:
+
+- **Sent**: the card steps aside after a moment and the Web board opens. When a later
+  screenshot's measured background matches, the board says so.
+- **Queued**: the agent is busy and gets it when its current turn ends.
+- **Handoff**: nothing could take it (Replay, no companion, no agent attached, or an idle
+  Claude session). The card shows the sentence to type in the agent's terminal.
+
+Codex starts a new turn with it at once, or queues it behind the current turn. Claude
+gets it only at the end of a turn, through the Stop hook; an idle Claude session is
+reachable only while `--claude-hold-stop` keeps its last turn open (see above).
+
+**Git.** One station per commit (newest 24; oldest left, newest right), branch signs
+above, a merge as two tracks joining. Pinch a station: amber pins mark the buildings that
+commit changed and a plate gives its subject; pinch again to clear.
+
+**Architecture.** Amber rings mark districts that have relations. While it is on,
+pinching a district shows its links instead of opening it: at most two, imports first. A
+verified **import** is a solid amber arc with an arrow to the imported district; a
+**folder** relation (one folder inside another) is a thinner dashed blue arc. A district
+with none says "No verified links". Pinch it again to clear.
+
+**3D.** The model named in `.thinking-glasses.json`, about 8 cm, turning on a plinth.
+The plate names the file, its version and the project; with nothing yet it says "No 3D
+output yet", and a bad new file keeps the last good one with the reason.
+
+**Event animations.** They play only for an operation observed as it happens:
+
+| Observed | Animation |
+|----------|-----------|
+| worker done, success | a toy arrow from the parent, then an exit portal |
+| worker done, failed or cancelled | a grey and coral puff, a drooping "X" |
+| `git push` | a bolt from the parent to a cloud named after the remote (fails: half a bolt that drops) |
+| `git pull` | rain on the district (or the city); fails: three drops stop mid-air |
+| `git clone` | rain over the whole city |
+| `git commit` | nothing |
+
+The snapshot sent after a reconnect rebuilds the city and replays no animation or sound.
+
+**Settings.** Sound: **All sounds** / **Requests only** (just the question chime) /
+**Muted** (animations play silently; a pending question still shows). Effects:
+**Reduced** makes each cue a short static marker (no particles, flashes or snowfall).
+Theme: Classic; Christmas (Santa and reindeer, snowy roofs, pines, snowfall, bells once
+when chosen with all sounds on); Halloween (ghost and spectres, crooked roofs, bare trees,
+a pumpkin, lanterns). Switching theme keeps every agent, question and card in place.
+
+### What is real
+
+| Where | What it is |
+|-------|------------|
+| Live | Real events from the companion: the provider's session, the repo, its git history, page screenshots and model file. |
+| Replay | A labelled script in the Lens: a three-district waitlist task, three workers, one question; a clone and a pull early; after the answer two workers leave, the Tests worker is cancelled, then a commit (nothing happens) and a push to "origin". It has no page, model, git graph or links, and sends nothing. |
+| Colour picture | In Lens Studio's Preview: a labelled sample room. On the glasses: one frozen camera frame; only the sampled colour leaves it (not yet tried on glasses). |
+| Naming the object | The text field's dictation on the glasses; in Preview, typed. |
+
+### Checks
+
+LEAF scenarios (`Assets/LeafTests/LeafIndex.ts`). `live-*` need a running companion on
+`127.0.0.1:8799`; `show-*` are showcases, not checks; the rest are self-contained.
+
+- `c1-read-city`: Replay city, figures in place, a district opens and closes.
+- `c2a-look-away-arrow-fades`, `c2b-look-away-turn-to-city`: one chime; the arrow fades, or hides once the bubble is in view.
+- `c3-resolve-two-clicks`, `c3-dismiss-card-bubble-returns`: answer in two pinches; closing unanswered brings the bubble back.
+- `c4-repo-city-stable-plots`: a many-file city; new files never move existing ones.
+- `c5-finished-worker-leaves`: a finished worker leaves and can come back.
+- `c6-answer-in-own-words`: the reply field sends free text; options still one pinch.
+- `c7-agent-card-and-chips`: activity chips and the agent card.
+- `c8-color-from-room`: sample, name, confirm, honest handoff, sent, matching page.
+- `c9-git-and-architecture`: stations, merge, commit pins; links and their limits.
+- `c10-effects-and-settings`: which operation animates, sound modes, reduced effects.
+- `c11-themes`: themes switch mid-question without disturbing the session.
+- `c12-pedestal`: plinth states, fitting, keeping the last good model.
+- `c13-replay-cues`: the Replay script plays each cue in order.
+- `live-color-to-website`: (companion + a real agent with a web page) the full colour loop.
+- `live-pedestal`: (companion + a project that names a model) the real file on the plinth.
+- `show-effects`: holds one animation mid-flight; each run shows the next.
+- `show-theme`: leaves one theme applied; each run shows the next (the setting persists).
 
 ## Logs
 

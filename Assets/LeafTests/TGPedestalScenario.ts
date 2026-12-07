@@ -3,7 +3,7 @@
  *  - the 3D dock control opens a plinth to the right of the city, clear of the web board;
  *  - with nothing known it says "No 3D output yet" (not an empty, unexplained plinth);
  *  - a project that names no model, and one whose model file does not exist yet, say so;
- *  - a model that has loaded (stood in for by a test mesh) is fitted to ~10 cm and sits on
+ *  - a model that has loaded (stood in for by a test mesh) is fitted to ~8 cm and sits on
  *    the plinth; the plate names the file, the version and the project it came from;
  *  - a broken, too-large or deleted file keeps the last good model and the plate says why;
  *  - a newer version that fails to load here keeps the older one, with the reason;
