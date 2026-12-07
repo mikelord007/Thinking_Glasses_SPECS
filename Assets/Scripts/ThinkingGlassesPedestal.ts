@@ -15,11 +15,25 @@
  *
  * It never renders or captures the target project: it shows the file the project made,
  * and the plate names that project, so it can't be mistaken for Thinking Glasses itself.
+ *
+ * Handling: the model can be picked up (InteractionKit InteractableManipulation): one hand
+ * moves it anywhere (and turns it with a direct grab), two hands scale and turn it, within
+ * SCALE_MIN..SCALE_MAX of its fitted size. It rises a little while held and its turntable
+ * spin pauses; released near the plinth it is put back (upright, spinning again), elsewhere it
+ * stays where it was left. The plate has -/+ (size by pinches, for one hand or the Preview's
+ * mouse) and Reset (back on the plinth at the fitted size). A new version of the same model
+ * keeps the placement; a different model (another file or project) starts on the plinth.
+ *
+ * Hierarchy: Pedestal (city-local) > PedestalGrab (the manipulated root; scale 1 = fitted size)
+ * > PedestalSpinner (turntable, lift, pop) > PedestalModel_vN (fitted) and PedestalPick (the
+ * collider + Interactable + manipulation, sized to the fitted model).
  */
 
+import { Interactable } from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable";
+import { InteractableManipulation } from "InteractionKit.lspkg/Components/Interaction/InteractableManipulation/InteractableManipulation";
 import { MeshPart, Palette, RGBA, makeChild } from "./Meshes/MeshKit";
 import { ModelUpdateEvent } from "./ThinkingGlassesProtocol";
-import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
+import { InfoButton, InfoRow, ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 import { CITY_W } from "./ThinkingGlassesCityLayout";
 
 const gltfMaterial = requireAsset("../Materials/PedestalGltf.mat") as Material;
@@ -37,7 +51,22 @@ const SPIN_RAD_PER_SEC = 0.35;
 const APPEAR_SEC = 0.45;
 /** The plate floats over the model. */
 const PLATE_OFFSET = new vec3(-3, PLINTH_H + MODEL_FIT_CM + 6, -1); // above the model, never in front of it
-const PLATE_W = 11;
+const PLATE_W = 12; // was 11: room for the three size buttons
+
+/** The user's size relative to the fitted size (MODEL_FIT_CM): the manipulation and -/+ stay inside. */
+export const SCALE_MIN = 0.5;
+export const SCALE_MAX = 6;
+/** One -/+ pinch multiplies or divides the size by this. */
+export const SCALE_STEP = 1.25;
+/** Released this close (cm, pedestal-local) to its place on the plinth, the model is put back. */
+export const HOME_SNAP_CM = 4;
+/** Where the model stands on the plinth, pedestal-local. */
+const HOME_LOCAL = new vec3(0, TOP_Y, 0);
+/** How far the model rises inside its handle while held, cm. */
+const LIFT_CM = 1.2;
+const LIFT_RATE = 10;
+/** Thinnest side of the grab box, cm: a flat model is still easy to pinch. */
+const PICK_MIN_CM = 1.5;
 
 const PLINTH_COLOR: RGBA = Palette.paleGrey;
 const CAP_COLOR: RGBA = Palette.skyBlue;
@@ -61,7 +90,21 @@ export class ThinkingGlassesPedestal {
 
   private deps: PedestalDeps;
   private root: SceneObject;
+  /** The manipulated root: where the user put the model, its turn and its size (1 = fitted). */
+  private grab: SceneObject;
   private spinner: SceneObject;
+  /** Collider + Interactable + manipulation, sized to the fitted model (disabled with no model). */
+  private pick: SceneObject;
+  private pickCollider: ColliderComponent;
+  private pickSize: vec3 = vec3.zero();
+  private manipulation: InteractableManipulation | null = null;
+  /** Held by a hand (or the Preview's mouse) right now. */
+  private held: boolean = false;
+  /** On the plinth (spinning when not held); false once it was left somewhere else. */
+  private atHome: boolean = true;
+  private lift: number = 0;
+  /** Which model the placement belongs to: a different one starts on the plinth. */
+  private shownKey: string = "";
   private emptyFrame: SceneObject;
   private plate: ThinkingGlassesInfoCard;
   private open: boolean = false;
@@ -86,16 +129,60 @@ export class ThinkingGlassesPedestal {
     this.root = makeChild(deps.cityRoot, "Pedestal");
     this.root.getTransform().setLocalPosition(PEDESTAL_LOCAL);
     this.buildPlinth();
-    this.spinner = makeChild(this.root, "PedestalSpinner");
-    this.spinner.getTransform().setLocalPosition(new vec3(0, TOP_Y, 0));
+    this.grab = makeChild(this.root, "PedestalGrab");
+    this.grab.getTransform().setLocalPosition(HOME_LOCAL);
+    this.spinner = makeChild(this.grab, "PedestalSpinner");
+    this.pick = makeChild(this.spinner, "PedestalPick");
+    this.pickCollider = this.buildHandle();
+    this.pick.enabled = false;
     this.emptyFrame = this.buildEmptyFrame();
     this.root.enabled = false;
 
-    this.plate = new ThinkingGlassesInfoCard(deps.uiRoot, "ModelPlate", { width: PLATE_W, rows: 2, buttons: 0, viewDistanceCm: 80 });
+    this.plate = new ThinkingGlassesInfoCard(deps.uiRoot, "ModelPlate", { width: PLATE_W, rows: 3, buttons: 3, viewDistanceCm: 80 });
     this.plate.onClose = () => {
       if (this.onClose) this.onClose();
       else this.setOpen(false);
     };
+    this.plate.onButton = (id) => {
+      if (id === "smaller") this.nudgeScale(-1);
+      else if (id === "bigger") this.nudgeScale(1);
+      else if (id === "reset" && !this.held) this.resetPlacement();
+    };
+  }
+
+  /**
+   * The grab handle: a box collider, an Interactable and InteractionKit's manipulation, which
+   * moves / turns / scales PedestalGrab (not the pick itself). Scale limits are relative to the
+   * grab's scale when the root is set (1 = fitted size).
+   */
+  private buildHandle(): ColliderComponent {
+    const collider = this.pick.createComponent("Physics.ColliderComponent") as ColliderComponent;
+    const box = Shape.createBoxShape();
+    box.size = new vec3(PICK_MIN_CM, PICK_MIN_CM, PICK_MIN_CM);
+    collider.shape = box;
+    const interactable = this.pick.createComponent(Interactable.getTypeName()) as Interactable;
+    // A drag starts as soon as the pinch does (no dead zone before the model follows).
+    interactable.enableInstantDrag = true;
+    try {
+      const manipulation = this.pick.createComponent(InteractableManipulation.getTypeName()) as InteractableManipulation;
+      manipulation.setManipulateRoot(this.grab.getTransform());
+      manipulation.setNewInteractable(interactable);
+      manipulation.setCanTranslate(true);
+      // Stretch Z multiplies hand depth motion (up to 12x far away): a desk object would fly off.
+      manipulation.enableStretchZ = false;
+      manipulation.setCanRotate(true);
+      manipulation.setCanScale(true);
+      manipulation.minimumScaleFactor = SCALE_MIN;
+      manipulation.maximumScaleFactor = SCALE_MAX;
+      manipulation.onManipulationStart.add(() => this.onGrabbed());
+      manipulation.onManipulationEnd.add(() => this.onReleased());
+      this.manipulation = manipulation;
+    } catch (err) {
+      // Without it the model still shows and -/+ / Reset still work; say why it cannot be moved.
+      print("[ThinkingGlasses] the 3D output cannot be picked up: " + err);
+      this.manipulation = null;
+    }
+    return collider;
   }
 
   // ---- Public --------------------------------------------------------------------
@@ -119,7 +206,7 @@ export class ThinkingGlassesPedestal {
       this.load(this.event.version, this.event.url, this.event.file, false);
     }
     this.render();
-    if (opening) this.plate.setPose(this.deps.toWorld(PEDESTAL_LOCAL.add(PLATE_OFFSET)), this.deps.camera.getTransform().getWorldPosition());
+    if (opening) this.posePlate();
   }
 
   isOpen(): boolean {
@@ -135,12 +222,17 @@ export class ThinkingGlassesPedestal {
     this.loadingVersion = 0;
     this.loadError = "";
     this.loadErrorVersion = 0;
+    this.shownKey = "";
+    this.resetPlacement();
+    this.syncPick();
     this.render();
   }
 
   update(dt: number): void {
     if (!this.open) return;
-    this.angle = (this.angle + SPIN_RAD_PER_SEC * dt) % (Math.PI * 2);
+    // The turntable turns only while the model stands on the plinth and nobody holds it.
+    if (this.isSpinning()) this.angle = (this.angle + SPIN_RAD_PER_SEC * dt) % (Math.PI * 2);
+    this.lift += ((this.held ? LIFT_CM : 0) - this.lift) * Math.min(1, dt * LIFT_RATE);
     let s = 1;
     if (this.appearT > 0) {
       this.appearT = Math.max(0, this.appearT - dt);
@@ -148,8 +240,81 @@ export class ThinkingGlassesPedestal {
       s = 1 + 0.12 * Math.sin(u * Math.PI) - (1 - u) * (1 - u) * 0.6; // grows in with a small overshoot
     }
     const t = this.spinner.getTransform();
+    t.setLocalPosition(new vec3(0, this.lift, 0));
     t.setLocalRotation(quat.angleAxis(this.angle, vec3.up()));
     t.setLocalScale(new vec3(s, s, s));
+    // The plate stays above the model as it grows (a 6x model would swallow its own - / Reset).
+    const rise = MODEL_FIT_CM * (Math.max(1, this.getUserScale()) - 1);
+    if (Math.abs(rise - this.plateRise) > 0.5 && this.plate.isOpen()) {
+      this.plateRise = rise;
+      this.posePlate();
+    }
+  }
+
+  private plateRise: number = 0;
+
+  private posePlate(): void {
+    const at = PEDESTAL_LOCAL.add(PLATE_OFFSET).add(new vec3(0, this.plateRise, 0));
+    this.plate.setPose(this.deps.toWorld(at), this.deps.camera.getTransform().getWorldPosition());
+  }
+
+  // ---- Handling ---------------------------------------------------------------------
+
+  /** Picked up: it rises a little and stops turning. */
+  private onGrabbed(): void {
+    this.held = true;
+    this.atHome = false;
+    this.render();
+  }
+
+  /** Let go: near the plinth it is put back (upright, turning again); elsewhere it stays. */
+  private onReleased(): void {
+    if (!this.held) return;
+    this.held = false;
+    const g = this.grab.getTransform();
+    if (g.getLocalPosition().distance(HOME_LOCAL) <= HOME_SNAP_CM) {
+      g.setLocalPosition(HOME_LOCAL);
+      g.setLocalRotation(quat.quatIdentity());
+      this.atHome = true;
+    }
+    this.render();
+  }
+
+  /** One -/+ step of the size (relative to the fitted size), inside SCALE_MIN..SCALE_MAX. */
+  nudgeScale(direction: number): void {
+    if (!this.hasModel() || direction === 0) return;
+    const now = this.getUserScale();
+    const next = Math.max(SCALE_MIN, Math.min(SCALE_MAX, direction > 0 ? now * SCALE_STEP : now / SCALE_STEP));
+    this.grab.getTransform().setLocalScale(new vec3(next, next, next));
+    this.render();
+  }
+
+  /** Back on the plinth, upright, at the fitted size, turning. */
+  resetPlacement(): void {
+    const g = this.grab.getTransform();
+    g.setLocalPosition(HOME_LOCAL);
+    g.setLocalRotation(quat.quatIdentity());
+    g.setLocalScale(vec3.one());
+    this.held = false;
+    this.atHome = true;
+    this.lift = 0;
+    this.render();
+  }
+
+  /** The grab box follows the fitted model; nothing to grab without one. */
+  private syncPick(): void {
+    const has = this.hasModel();
+    if (this.pick.enabled !== has) this.pick.enabled = has;
+  }
+
+  /** Size the grab box to the fitted model (w x h x d cm, standing on the spinner's origin). */
+  private fitPick(w: number, h: number, d: number): void {
+    const size = new vec3(Math.max(PICK_MIN_CM, w), Math.max(PICK_MIN_CM, h), Math.max(PICK_MIN_CM, d));
+    const box = Shape.createBoxShape();
+    box.size = size;
+    this.pickCollider.shape = box;
+    this.pick.getTransform().setLocalPosition(new vec3(0, h / 2, 0));
+    this.pickSize = size;
   }
 
   // ---- Test surface ----------------------------------------------------------------
@@ -199,6 +364,60 @@ export class ThinkingGlassesPedestal {
   /** Pretend a version finished loading as a model (for tests without a companion): shows `obj` as that version. */
   showLoadedForTest(version: number, file: string, obj: SceneObject, animate: boolean): void {
     this.place(version, file, obj, animate);
+  }
+  /** The user's size relative to the fitted size (1 = fitted, MODEL_FIT_CM). */
+  getUserScale(): number {
+    return this.grab.getTransform().getLocalScale().x;
+  }
+  isHeld(): boolean {
+    return this.held;
+  }
+  /** Standing on the plinth (not left somewhere else). */
+  isAtHome(): boolean {
+    return this.atHome;
+  }
+  /** The idle turntable turns now (on the plinth, not held). */
+  isSpinning(): boolean {
+    return this.atHome && !this.held;
+  }
+  /** Turntable angle, radians. */
+  getSpinAngle(): number {
+    return this.angle;
+  }
+  /** Where the model stands (the grab handle's origin: the model's bottom centre), world cm. */
+  getModelWorldPosition(): vec3 {
+    return this.grab.getTransform().getWorldPosition();
+  }
+  /** Where it stands on the plinth, world cm. */
+  getHomeWorldPosition(): vec3 {
+    return this.root.getTransform().getWorldTransform().multiplyPoint(HOME_LOCAL);
+  }
+  getModelWorldRotation(): quat {
+    return this.grab.getTransform().getWorldRotation();
+  }
+  /** The object carrying the collider, Interactable and manipulation (enabled only with a model). */
+  getPickObject(): SceneObject {
+    return this.pick;
+  }
+  getPickInteractable(): Interactable | null {
+    return this.pick.getComponent(Interactable.getTypeName()) as Interactable | null;
+  }
+  getManipulation(): InteractableManipulation | null {
+    return this.manipulation;
+  }
+  /** Size of the grab box, cm in the model's fitted frame. */
+  getPickSize(): vec3 {
+    return this.pickSize;
+  }
+  /** Test hook: what a hand does, without a hand - pick it up, carry it to `world`, let go. */
+  moveForTest(world: vec3, release: boolean): void {
+    if (!this.held) this.onGrabbed();
+    this.grab.getTransform().setWorldPosition(world);
+    if (release) this.onReleased();
+  }
+  /** Test hook: let go of a model held with moveForTest(…, false). */
+  releaseForTest(): void {
+    this.onReleased();
   }
   /** Pretend loading a version failed here (for tests). */
   failLoadForTest(version: number, message: string): void {
@@ -295,8 +514,15 @@ export class ThinkingGlassesPedestal {
     t.setLocalScale(new vec3(s, s, s));
     t.setLocalPosition(new vec3(-center.x * s, -b.min.y * s, -center.z * s));
 
+    // A new version of the same model keeps where the user put it and its size; another model starts on the plinth.
+    const key = this.modelKey(file);
+    if (this.shownKey && key !== this.shownKey && !this.held) this.resetPlacement();
+    this.shownKey = key;
+
     this.dropModel();
     this.model = holder;
+    this.fitPick(size.x * s, size.y * s, size.z * s);
+    this.syncPick();
     this.shownVersion = version;
     this.shownFile = file;
     if (this.loadErrorVersion <= version) {
@@ -306,6 +532,13 @@ export class ThinkingGlassesPedestal {
     this.appearAnimated = animate;
     this.appearT = animate ? APPEAR_SEC : 0;
     this.render();
+  }
+
+  /** "<project>/<path>" of the model being placed (the file name when the event names no path). */
+  private modelKey(file: string): string {
+    const e = this.event;
+    const path = e && e.file === file && e.path ? e.path : file;
+    return (e ? e.repo : "") + "/" + path;
   }
 
   private dropModel(): void {
@@ -389,10 +622,30 @@ export class ThinkingGlassesPedestal {
       if (this.plate.isOpen()) this.plate.hide();
       return;
     }
-    this.emptyFrame.enabled = !this.hasModel();
+    const has = this.hasModel();
+    this.emptyFrame.enabled = !has;
     const e = this.event;
     const name = this.shownFile || (e ? e.file : "");
-    this.plate.show({ title: "3D output" + (name ? " · " + name : ""), rows: this.statusRows() });
+    const rows: InfoRow[] = this.statusRows();
+    if (has) rows.push({ text: this.placementLine(), dim: true });
+    const scale = this.getUserScale();
+    const placed = !this.atHome || Math.abs(scale - 1) > 0.001;
+    const buttons: InfoButton[] = [
+      { id: "smaller", label: "−", disabled: !has || scale <= SCALE_MIN + 0.001 },
+      { id: "bigger", label: "+", disabled: !has || scale >= SCALE_MAX - 0.001 },
+      { id: "reset", label: "Reset", disabled: !has || !placed || this.held },
+    ];
+    this.plate.show({ title: "3D output" + (name ? " · " + name : ""), rows: rows, buttons: buttons });
+  }
+
+  /** What the user did with the model, or how to handle it. */
+  private placementLine(): string {
+    const scale = this.getUserScale();
+    const size = Math.abs(scale - 1) > 0.001 ? "Size " + formatScale(scale) : "";
+    if (this.held) return "Held" + (size ? " · " + size : "");
+    if (!this.atHome) return "Moved off the plinth" + (size ? " · " + size : "") + ". Reset puts it back.";
+    if (size) return size + " on the plinth";
+    return "Pinch the model to move it; − / + to resize";
   }
 
   // ---- Geometry -------------------------------------------------------------------------
@@ -434,6 +687,12 @@ export class ThinkingGlassesPedestal {
 function setLayerDeep(o: SceneObject, layer: LayerSet): void {
   o.layer = layer;
   for (let i = 0; i < o.getChildrenCount(); i++) setLayerDeep(o.getChild(i), layer);
+}
+
+/** "1.6×", "0.5×", "6×". */
+function formatScale(s: number): string {
+  const r = Math.round(s * 10) / 10;
+  return (r % 1 === 0 ? r.toFixed(0) : r.toFixed(1)) + "×";
 }
 
 function formatSize(bytes: number): string {

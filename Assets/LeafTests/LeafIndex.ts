@@ -28,6 +28,7 @@ import {TGRadialMenuScenario} from "./TGRadialMenuScenario"
 import {TGMenuShowcaseScenario} from "./TGMenuShowcaseScenario"
 import {TGTalkToAgentScenario} from "./TGTalkToAgentScenario"
 import {TGTalkShowcaseScenario} from "./TGTalkShowcaseScenario"
+import {TGPedestalHandleScenario} from "./TGPedestalHandleScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -52,6 +53,7 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c15-streets-layout", typename: TGStreetsLayoutScenario.getTypeName()},
     {id: "c16-radial-menu", typename: TGRadialMenuScenario.getTypeName()},
     {id: "c18-talk-to-agent", typename: TGTalkToAgentScenario.getTypeName()},
+    {id: "c19-pedestal-handle", typename: TGPedestalHandleScenario.getTypeName()},
     {id: "live-color-to-website", typename: TGLiveColorLoopScenario.getTypeName()},
     {id: "live-pedestal", typename: TGLivePedestalScenario.getTypeName()},
     {id: "live-show-agent", typename: TGLiveShowAgentScenario.getTypeName()},
