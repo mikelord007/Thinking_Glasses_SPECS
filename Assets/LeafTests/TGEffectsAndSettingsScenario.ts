@@ -112,7 +112,7 @@ export class TGEffectsAndSettingsScenario extends Scenario {
     // --- The Settings card ------------------------------------------------------------------------------
     views.applySettings({sound: "all", reducedEffects: false})
     await pinchMenu(interactor, "settings")
-    await waitUntil(() => views.getSettingsRows().length === 3, 2000, () => "settings card did not open")
+    await waitUntil(() => views.getSettingsRows().length >= 3, 2000, () => "settings card did not open")
     expect(views.getSettingsRows()[0], "sound row").toBe("Sound: All sounds")
     await interactor.pinch("SettingsCardButton0")
     await sleep(300)

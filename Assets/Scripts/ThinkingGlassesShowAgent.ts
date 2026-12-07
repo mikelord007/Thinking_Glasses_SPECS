@@ -66,6 +66,7 @@ export class ThinkingGlassesShowAgent {
     this.card = new ThinkingGlassesInfoCard(deps.uiRoot, "ShowAgentCard", {
       width: CARD_W, rows: 4, buttons: 2, viewDistanceCm: 85,
       image: { height: IMAGE_H }, field: { placeholder: "Ask or instruct about this picture" },
+      citySized: false, // [front-cards] opens in front of the wearer: one size for both city sizes
     });
     this.card.onClose = () => this.close();
     this.card.onFieldChanged = (text) => {
@@ -271,14 +272,20 @@ export class ThinkingGlassesShowAgent {
       buttons: buttons,
     });
     // [no-box] The card's height follows its step: keep its bottom edge on the stand, facing the same way.
-    this.card.setPose(this.deps.standWorld(), this.poseLookAt);
+    this.poseCard(); // [front-cards]
+  }
+
+  /** [front-cards] Card position: bottom on standWorld() (in front of the wearer, see SideViews), upright toward the wearer. */
+  private poseCard(): void {
+    const bottom = this.deps.standWorld();
+    this.card.setPose(bottom, new vec3(this.poseLookAt.x, bottom.y, this.poseLookAt.z));
   }
 
   /** The city (and so the stand) moved or changed size: put the open card back on the stand, facing the wearer. */
   repose(): void {
     if (!this.isOpen()) return;
     this.poseLookAt = this.deps.camera.getTransform().getWorldPosition();
-    this.card.setPose(this.deps.standWorld(), this.poseLookAt);
+    this.poseCard(); // [front-cards]
   }
 
   // ---- Test surface ----------------------------------------------------------------

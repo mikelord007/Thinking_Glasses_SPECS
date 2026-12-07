@@ -27,16 +27,19 @@ import { CitySize, isCitySize, parentSpotLocal } from "./ThinkingGlassesStreetsL
 import { RepoOpEvent } from "./ThinkingGlassesProtocol";
 import { ThinkingGlassesPedestal } from "./ThinkingGlassesPedestal";
 import { THEMES, ThemeId, isThemeId } from "./ThinkingGlassesTheme";
+import { FrontCardOwner, FrontPose, frontBottom, frontPose, placeCardInFront } from "./ThinkingGlassesFrontPlacement"; // [front-cards]
 
 /** The views the menu opens and closes. */
 export type SideViewId = "web" | "show" | "git" | "model" | "architecture" | "settings";
 
-/** Bottom centre of the output stand (board and Show-the-agent card), city-local cm: left of the city. */
-const STAND_LOCAL = new vec3(-(CITY_W / 2 + 12), 1, 3);
+// [front-cards] The web board, the Show-the-agent card and Settings open in front of the wearer
+// (ThinkingGlassesFrontPlacement), no longer on stands by the city.
 const BOARD_W = 21;
 const BOARD_IMAGE_H = 12.9;
-/** Bottom centre of the settings card, city-local cm. */
-const SETTINGS_LOCAL = new vec3(-10, 14, -2); // over the left of the city: clear of the boards, the question card and the 3D plate
+const SETTINGS_W = 34;
+/** [front-cards] Show-the-agent card: its width and tallest step (picture, rows, field, buttons). */
+const SHOW_W = 21;
+const SHOW_MAX_H = 34;
 
 const SOUND_MODES: { id: SoundMode; label: string }[] = [
   { id: "all", label: "All sounds" },
@@ -65,6 +68,8 @@ export interface SideViewDeps {
   state: ThinkingGlassesCityState;
   getFeed: () => SessionFeed | null;
   isLive: () => boolean;
+  /** [front-cards] One card at a time: the web board, Show agent, Settings and Architecture register here. */
+  cards?: FrontCardOwner;
 }
 
 export class ThinkingGlassesSideViews {
@@ -90,6 +95,8 @@ export class ThinkingGlassesSideViews {
   private settingsOpen: boolean = false;
   private settings: Settings = { sound: "all", reducedEffects: false, theme: "christmas", size: "compact" }; // Christmas unless a stored choice says otherwise
   private opLog: string[] = [];
+  /** [front-cards] Where the open Show-the-agent card stands (null while closed). */
+  private showPose: FrontPose | null = null;
 
   private remoteMedia: RemoteMediaModule = require("LensStudio:RemoteMediaModule");
   private internet: InternetModule = require("LensStudio:InternetModule");
@@ -107,6 +114,7 @@ export class ThinkingGlassesSideViews {
 
     this.board = new ThinkingGlassesInfoCard(deps.uiRoot, "WebBoard", {
       width: BOARD_W, rows: 2, buttons: 2, viewDistanceCm: 90, image: { height: BOARD_IMAGE_H },
+      citySized: false, // [front-cards] in front of the wearer: one size for both city sizes
     });
     this.board.onClose = () => this.setBoardOpen(false);
     this.board.onButton = (id) => {
@@ -117,10 +125,19 @@ export class ThinkingGlassesSideViews {
     this.show = new ThinkingGlassesShowAgent({
       uiRoot: deps.uiRoot,
       camera: deps.camera,
-      standWorld: () => this.deps.city.sideAnchorWorld(STAND_LOCAL), // [CitySize] was localToWorld
+      // [front-cards] The card's bottom: taken in front of the wearer when it opens, then fixed (it grows upward).
+      standWorld: () => {
+        if (!this.showPose) this.showPose = frontPose(this.deps.camera, SHOW_W, SHOW_MAX_H);
+        return frontBottom(this.showPose, SHOW_MAX_H);
+      },
       getFeed: deps.getFeed,
       isLive: deps.isLive,
     });
+    // [front-cards] Whatever opens it (menu, board button, its own flow): one card at a time; a new pose next time.
+    this.show.onOpenChanged = () => {
+      if (this.show.isOpen()) this.cardOpening("show");
+      else this.showPose = null;
+    };
     this.show.onBoardNote = (note) => {
       this.boardNote = note;
       this.renderBoard();
@@ -159,10 +176,31 @@ export class ThinkingGlassesSideViews {
     });
     this.pedestal.onClose = () => this.setPedestalOpen(false);
     // [CitySize] was width 21, rows 3, buttons 3: + "Size" row/button and "Reset position".
-    this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: 34, rows: 5, buttons: 5, viewDistanceCm: 85 });
+    this.settingsCard = new ThinkingGlassesInfoCard(deps.uiRoot, "SettingsCard", { width: SETTINGS_W, rows: 5, buttons: 5, viewDistanceCm: 85, citySized: false }); // [front-cards] citySized
     this.settingsCard.onClose = () => this.setSettingsOpen(false);
     this.settingsCard.onButton = (id) => this.cycleSetting(id);
     this.loadSettings();
+
+    // [front-cards] begin: one card at a time. Each closer is a no-op when its card is closed.
+    const cards = deps.cards;
+    if (cards) {
+      cards.register("web", () => {
+        if (this.boardOpen) this.setBoardOpen(false);
+      });
+      cards.register("show", () => {
+        if (this.show.isOpen()) this.show.close();
+      });
+      cards.register("settings", () => {
+        if (this.settingsOpen) this.setSettingsOpen(false);
+      });
+      cards.register("architecture", () => this.setArchitectureActive(false));
+    }
+    // [front-cards] end
+  }
+
+  /** [front-cards] A card here is opening: the shared owner closes every other card. */
+  private cardOpening(id: string): void {
+    if (this.deps.cards) this.deps.cards.opening(id);
   }
 
   // ---- Events -----------------------------------------------------------------
@@ -208,10 +246,7 @@ export class ThinkingGlassesSideViews {
     const fp = cityFootprint();
     this.railway.setCityDepth(fp.d);
     this.pedestal.setCityWidth(fp.w);
-    const eye = this.deps.camera.getTransform().getWorldPosition();
-    if (this.boardOpen) this.board.setPose(this.deps.city.sideAnchorWorld(STAND_LOCAL), eye);
-    if (this.settingsOpen) this.settingsCard.setPose(this.deps.city.sideAnchorWorld(SETTINGS_LOCAL), eye);
-    this.show.repose();
+    // [front-cards] The board, Settings and Show agent stand in front of the wearer, not by the city: they stay put.
   }
 
   /** A new session (or mode): forget what belonged to the old one. */
@@ -322,9 +357,10 @@ export class ThinkingGlassesSideViews {
   private setBoardOpen(open: boolean): void {
     if (open && this.show.isOpen()) this.show.close();
     const opening = open && !this.boardOpen;
+    if (opening) this.cardOpening("web"); // [front-cards]
     this.boardOpen = open;
     this.renderBoard();
-    if (opening) this.board.setPose(this.deps.city.sideAnchorWorld(STAND_LOCAL), this.deps.camera.getTransform().getWorldPosition()); // [CitySize] was localToWorld
+    if (opening) placeCardInFront(this.board, this.deps.camera, BOARD_W); // [front-cards] was the stand left of the city
   }
 
   private boardStatus(): string {
@@ -418,6 +454,7 @@ export class ThinkingGlassesSideViews {
 
   private setArchitectureActive(active: boolean): void {
     if (active === this.architecture.isActive()) return;
+    if (active) this.cardOpening("architecture"); // [front-cards]
     // The 3D model's plate would float over the board: put it away (the railway is hidden with the city).
     if (active && this.pedestal.isOpen()) this.pedestal.setOpen(false);
     this.architecture.setActive(active);
@@ -503,9 +540,10 @@ export class ThinkingGlassesSideViews {
 
   private setSettingsOpen(open: boolean): void {
     const opening = open && !this.settingsOpen;
+    if (opening) this.cardOpening("settings"); // [front-cards]
     this.settingsOpen = open;
     this.renderSettings();
-    if (opening) this.settingsCard.setPose(this.deps.city.sideAnchorWorld(SETTINGS_LOCAL), this.deps.camera.getTransform().getWorldPosition()); // [CitySize] was localToWorld
+    if (opening) placeCardInFront(this.settingsCard, this.deps.camera, SETTINGS_W); // [front-cards] was over the left of the city
   }
 
   private renderSettings(): void {
