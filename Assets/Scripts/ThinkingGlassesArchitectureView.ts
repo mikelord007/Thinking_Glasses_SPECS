@@ -62,7 +62,7 @@ import {
   modelFromEdges,
 } from "./ThinkingGlassesArchitectureModel";
 import { InfoRow, ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
-import { FrontPose, frontBottom, frontFitScale, frontLookAt, frontPose } from "./ThinkingGlassesFrontPlacement"; // [front-cards]
+import { BOARD_MAX_DIST_CM, FrontPose, frontBottom, frontFitScale, frontLookAt, frontPose } from "./ThinkingGlassesFrontPlacement"; // [front-cards]
 
 // ---- Names (LEAF reads these) ----------------------------------------------------
 export const ArchitectureNames = {
@@ -306,7 +306,8 @@ export class ThinkingGlassesArchitectureView {
       if (this.builtKey !== this.dataKey) this.rebuild();
       this.root.enabled = true;
       this.hideCity();
-      this.front = frontPose(this.deps.camera, this.boardW(), this.boardH()); // [front-cards] taken once, then fixed
+      // [front-cards] taken once, then fixed. Real size: pushed further until all of it is in view.
+      this.front = frontPose(this.deps.camera, this.boardW(), this.boardH(), { maxDistCm: BOARD_MAX_DIST_CM, headPitch: true });
       this.scale = this.front.scale;
       this.openT = 0;
       this.applyPose();

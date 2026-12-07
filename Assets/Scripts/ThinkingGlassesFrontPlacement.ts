@@ -7,7 +7,9 @@
  * so looking down at the desk still puts the card at eye height straight ahead. Centred
  * across the view, a little above its middle so it clears the head-locked menu row at the
  * bottom. The distance grows (60..80 cm) until the given size fits inside the SPECS display
- * with a margin; past 80 cm the pose carries a scale below 1 instead.
+ * with a margin; past 80 cm the pose carries a scale below 1 instead. The Architecture
+ * board opts out of shrinking: it is pushed further (up to BOARD_MAX_DIST_CM), fitted
+ * against the head's actual pitch, so it keeps its real size.
  *
  * FrontCardOwner: every card's open path calls opening(id); every other registered card
  * is closed. Closers must be no-ops when their card is already closed.
@@ -21,6 +23,8 @@ import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
 export const FRONT_DIST_CM = 65;
 const MIN_DIST_CM = 60;
 const MAX_DIST_CM = 80;
+/** The Architecture board may stand this far away before it shrinks. */
+export const BOARD_MAX_DIST_CM = 140;
 /** SPECS display half extents as slopes (15.9 cm and 18.2 cm at 55 cm, see ThinkingGlassesRadialMenu). */
 const TAN_HALF_W = 15.9 / 55;
 /** Usable band, as slopes from the eye: top of the display, and just above the menu launcher (13.5 cm below centre at 55 cm). */
@@ -50,8 +54,23 @@ export function frontFitScale(widthCm: number, heightCm: number, d: number): num
   return Math.min(1, widthCm > 0 ? maxW / widthCm : 1, heightCm > 0 ? maxH / heightCm : 1);
 }
 
+/** Options for content that must keep its real size (the Architecture board). */
+export interface FrontPoseOptions {
+  /** Largest distance (cm) it may be pushed to before it is scaled instead (default 80). */
+  maxDistCm?: number;
+  /**
+   * Fit against the display as the head actually points (its pitch, clamped to
+   * +-PITCH_FIT_MAX), not against the horizontal: a head tilted a little down moves the
+   * display down while the content stays at eye height, so the content is pushed further.
+   */
+  headPitch?: boolean;
+}
+
+/** Head pitch beyond this (rad) is not compensated: looking at the desk would push content out of reach. */
+const PITCH_FIT_MAX = (8 * Math.PI) / 180;
+
 /** The pose in front of the wearer for content of widthCm x heightCm (taken now, fixed after). */
-export function frontPose(camera: SceneObject, widthCm: number, heightCm: number): FrontPose {
+export function frontPose(camera: SceneObject, widthCm: number, heightCm: number, opts?: FrontPoseOptions): FrontPose {
   const t = camera.getTransform();
   const eye = t.getWorldPosition();
   const rot = t.getWorldRotation();
@@ -65,10 +84,21 @@ export function frontPose(camera: SceneObject, widthCm: number, heightCm: number
   fwd = fwd.length > 1e-4 ? fwd.normalize() : new vec3(0, 0, -1);
   const needW = widthCm / (2 * TAN_HALF_W * FIT);
   const needH = heightCm / ((TAN_TOP - TAN_BOTTOM) * FIT);
-  const d = Math.min(MAX_DIST_CM, Math.max(MIN_DIST_CM, FRONT_DIST_CM, needW, needH));
+  const maxD = Math.max(MAX_DIST_CM, opts && opts.maxDistCm ? opts.maxDistCm : MAX_DIST_CM);
+  const mid = (TAN_TOP + TAN_BOTTOM) / 2;
+  let need = Math.max(needW, needH);
+  if (opts && opts.headPitch) {
+    // The centre stays on the eye-height line (mid * d); the display band turns with the head.
+    const pitch = Math.max(-PITCH_FIT_MAX, Math.min(PITCH_FIT_MAX, Math.asin(Math.max(-1, Math.min(1, look.y)))));
+    const half = heightCm / FIT / 2;
+    const tTop = Math.tan(Math.atan(TAN_TOP) + pitch);
+    const tBot = Math.tan(Math.atan(TAN_BOTTOM) + pitch);
+    need = Math.max(need, tTop > mid ? half / (tTop - mid) : maxD, mid > tBot ? half / (mid - tBot) : maxD);
+  }
+  const d = Math.min(maxD, Math.max(MIN_DIST_CM, FRONT_DIST_CM, need));
   const up = vec3.up();
   const toViewer = fwd.uniformScale(-1);
-  const centre = eye.add(fwd.uniformScale(d)).add(up.uniformScale(((TAN_TOP + TAN_BOTTOM) / 2) * d));
+  const centre = eye.add(fwd.uniformScale(d)).add(up.uniformScale(mid * d));
   return {
     centre: centre,
     rotation: quat.lookAt(toViewer, up),
