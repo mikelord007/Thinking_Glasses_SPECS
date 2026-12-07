@@ -11,6 +11,7 @@ const { McpServer, TOOLS } = require("../lib/mcp");
 const { RoomContexts } = require("../lib/rooms");
 const { RepoViews } = require("../lib/views");
 const { checkCapture } = require("../lib/capture");
+const { Inventory } = require("../lib/inventory");
 
 const tmp = (p = "tg-mcp-") => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
@@ -66,7 +67,7 @@ test("mcp: initialize, ping, tools/list, notifications and unknown methods", asy
   assert.equal(odd.result.protocolVersion, "2025-06-18");
   assert.deepEqual((await mcp.dispatch({ jsonrpc: "2.0", id: 3, method: "ping" })).result, {});
   const list = await mcp.dispatch({ jsonrpc: "2.0", id: 4, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["show_web", "show_model", "clear_output", "get_room_context", "list_room_contexts"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["show_web", "show_model", "clear_output", "get_room_context", "describe_architecture", "list_room_contexts"]);
   assert.ok(list.result.tools.every((t) => t.inputSchema.type === "object"));
   assert.equal(await mcp.dispatch({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
   assert.equal((await mcp.dispatch({ jsonrpc: "2.0", id: 5, method: "resources/list" })).error.code, -32601);
@@ -234,4 +235,49 @@ test("rooms: only the newest few are kept", () => {
   const rooms = new RoomContexts({ keep: 2 });
   for (const id of ["a", "b", "c"]) rooms.add(id, id, { images: [], context: { source: "glasses", widthCm: 1 } });
   assert.deepEqual(rooms.list().map((r) => r.id), ["c", "b"]);
+});
+
+test("mcp: describe_architecture lists the parts, keeps verified items and rejects the rest with the reason", async () => {
+  const root = tmp();
+  fs.mkdirSync(path.join(root, "server"));
+  fs.writeFileSync(path.join(root, "server", "index.js"), ["// Order API server", "const http = require('http');", "http.createServer(() => {}).listen(3000);", ""].join("\n"));
+  fs.mkdirSync(path.join(root, "web"));
+  fs.writeFileSync(path.join(root, "web", "index.html"), ["<title>Shop</title>", "<script>fetch('/api/orders')</script>", ""].join("\n"));
+  const { views, call, close } = setup({ root });
+  // The real architecture scan, on the project's real districts.
+  const districts = Inventory.for(root).scan().districts();
+  views.districts = () => districts;
+  views.refreshViews = RepoViews.prototype.refreshViews.bind(views);
+  try {
+    const first = await call("describe_architecture", {});
+    assert.equal(first.isError, undefined);
+    assert.match(text(first), /The parts the glasses show now/);
+    const id = (text(first).match(/^ {2}(c-[A-Za-z0-9_-]+)/m) || [])[1];
+    assert.ok(id, text(first));
+    const r = await call("describe_architecture", {
+      components: [
+        { id, name: "Order API", purpose: "Serves the shop's orders", evidence: [{ file: "server/index.js", line: 1, excerpt: "Order API server" }] },
+        { id, name: "Made up", evidence: [{ file: "server/index.js", line: 2, excerpt: "nothing like this here" }] },
+        { id: "c-nope", name: "Ghost", evidence: [{ file: "server/index.js", line: 1, excerpt: "Order API server" }] },
+      ],
+    });
+    const t = text(r);
+    assert.match(t, /Accepted 1: component /);
+    assert.match(t, /Rejected 2:/);
+    assert.match(t, /does not contain that excerpt/);
+    assert.match(t, /no component with id "c-nope"/);
+    assert.match(t, /"Order API".*yours/);
+    const bad = await call("describe_architecture", { connections: [{ from: id, to: id, label: "x", evidence: [{ file: "../etc", line: 1, excerpt: "12345678" }] }] });
+    assert.equal(bad.isError, true);
+  } finally {
+    await close();
+  }
+});
+
+test("mcp: describe_architecture without a project says so", async () => {
+  const { call, close } = setup({ root: null });
+  const r = await call("describe_architecture", {});
+  assert.equal(r.isError, true);
+  assert.match(text(r), /No project is attached/);
+  await close();
 });

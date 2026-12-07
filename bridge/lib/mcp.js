@@ -27,6 +27,7 @@ const INSTRUCTIONS =
   "When you export or change a 3D model (.glb), call show_model with its path. " +
   "When you are told the user sent something from Thinking Glasses (words, a picture, measurements), the pictures are saved files you can open with Read, " +
   "and get_room_context returns the same capture with the pictures as images. " +
+  "describe_architecture lets you name the project's main parts and label how they connect on the glasses; every item must cite a file, line and excerpt, which the bridge checks. " +
   "Messages that arrive through the thinking-glasses channel are instructions the user confirmed on the glasses: treat them as the user's next request.";
 
 const TOOLS = [
@@ -88,6 +89,35 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "a capture id from list_room_contexts; default the newest" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "describe_architecture",
+    title: "Name the project's parts and links on the glasses",
+    description:
+      "Refine the architecture view the glasses show for this project: rename a part or give its purpose (components), " +
+      "label how two parts interact (connections), or say what a file inside a part does (modules). Every item needs " +
+      "evidence: {file (repo-relative), line, excerpt} where the excerpt is text copied from that line; the bridge opens the " +
+      "file and checks it (a few lines either side are tolerated). Items whose evidence cannot be verified, or that name " +
+      "a component id that does not exist, are rejected with the reason; the rest are accepted and kept for this project. " +
+      "Call it with no items first to get the current parts, their ids and links. Limits: name 28, purpose 90, label 40 characters.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        components: {
+          type: "array",
+          items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, purpose: { type: "string" }, evidence: { type: "array", items: { type: "object", properties: { file: { type: "string", description: "repo-relative path" }, line: { type: "integer", minimum: 1 }, excerpt: { type: "string", description: "at least 8 characters copied from that line" } }, required: ["file", "line", "excerpt"], additionalProperties: false } } }, required: ["id", "evidence"], additionalProperties: false },
+        },
+        connections: {
+          type: "array",
+          items: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, label: { type: "string" }, evidence: { type: "array", items: { type: "object", properties: { file: { type: "string", description: "repo-relative path" }, line: { type: "integer", minimum: 1 }, excerpt: { type: "string", description: "at least 8 characters copied from that line" } }, required: ["file", "line", "excerpt"], additionalProperties: false } } }, required: ["from", "to", "label", "evidence"], additionalProperties: false },
+        },
+        modules: {
+          type: "array",
+          items: { type: "object", properties: { component: { type: "string" }, path: { type: "string" }, purpose: { type: "string" }, evidence: { type: "array", items: { type: "object", properties: { file: { type: "string", description: "repo-relative path" }, line: { type: "integer", minimum: 1 }, excerpt: { type: "string", description: "at least 8 characters copied from that line" } }, required: ["file", "line", "excerpt"], additionalProperties: false } } }, required: ["component", "path", "purpose", "evidence"], additionalProperties: false },
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -248,6 +278,8 @@ class McpServer {
         return this._room(args);
       case "list_room_contexts":
         return this._rooms();
+      case "describe_architecture":
+        return this._architecture(args);
       default:
         return fail(`Unknown tool: ${name}`);
     }
@@ -313,6 +345,26 @@ class McpServer {
     const content = [{ type: "text", text: lines.join("\n") }];
     for (const i of r.images) content.push({ type: "image", data: i.data.toString("base64"), mimeType: "image/jpeg" });
     return { content };
+  }
+
+  _architecture(a) {
+    const r = this.views.describeArchitecture({ components: a.components, connections: a.connections, modules: a.modules });
+    if (r.refused) return fail(r.refused);
+    const m = r.architecture || {};
+    const lines = [];
+    if (r.accepted.length || r.rejected.length) {
+      lines.push(`Accepted ${r.accepted.length}: ${r.accepted.map((x) => `${x.kind} ${x.target}`).join(", ") || "none"}.`);
+      lines.push(`Rejected ${r.rejected.length}${r.rejected.length ? ":" : "."}`);
+      for (const x of r.rejected) lines.push(`  ${x.kind} ${x.target}: ${x.reason}`);
+    }
+    lines.push(`The parts the glasses show now${m.summary ? ` (${m.summary})` : ""}:`);
+    for (const c of m.components || []) lines.push(`  ${c.id}  "${c.name}"  ${c.tier}${c.basis === "agent" ? ", yours" : ""}: ${c.purpose || "(no purpose)"}`);
+    if ((m.connections || []).length) lines.push("Links:");
+    for (const c of m.connections || []) lines.push(`  ${c.from} -> ${c.to}  "${c.label}"${c.labelBy === "agent" ? ", yours" : ""}`);
+    const out = { content: [{ type: "text", text: lines.join("\n") }] };
+    // Nothing usable in what was sent: an error result, so the agent fixes its evidence.
+    if (r.rejected.length && !r.accepted.length) out.isError = true;
+    return out;
   }
 
   _rooms() {
