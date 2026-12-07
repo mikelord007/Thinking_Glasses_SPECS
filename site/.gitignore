@@ -1,2 +1,5 @@
 # Screenshots taken while checking the site locally
 .shots/
+
+.vercel
+.env*
