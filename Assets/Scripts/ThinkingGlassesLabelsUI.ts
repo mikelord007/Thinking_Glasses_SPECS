@@ -265,7 +265,8 @@ export class ThinkingGlassesLabelsUI extends BaseScriptComponent {
     if (tagRoot) this.buildInteriorTag(tagRoot)
 
     const standInRoot = this.resolveRoot(this.standInLabelRoot, "StandInLabelRoot")
-    if (standInRoot) this.buildStandIn(standInRoot)
+    // The "Stand-in: virtual desk and laptop" caption is gone: the desk and laptop show uncaptioned.
+    if (standInRoot) standInRoot.enabled = false
 
     this.built = true
     this.applyTagPose()
