@@ -11,7 +11,7 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const READ_TOOLS = new Set(["Read", "Grep", "Glob"]);
 const SPAWN_TOOLS = new Set(["Agent", "Task"]);
 const LENS_ANSWER_WAIT_MS = 9 * 60 * 1000; // stays under the 600 s hook timeout
-const MAX_LENS_OPTIONS = 2; // the question card has two stacked buttons
+const MAX_LENS_OPTIONS = 4; // AskUserQuestion offers 2-4 options; the card shows up to four
 
 class ClaudeAdapter {
   constructor(city, log, { lensConnected }) {
@@ -137,7 +137,7 @@ class ClaudeAdapter {
     const requestId = p.tool_use_id || `ask-${Date.now()}`;
     const options = (q.options || []).map((o) => String(o.label));
     const lensCanAnswer =
-      questions.length === 1 && !q.multiSelect && options.length >= 1 && options.length <= MAX_LENS_OPTIONS && this.lensConnected();
+      questions.length === 1 && !q.multiSelect && options.length <= MAX_LENS_OPTIONS && this.lensConnected();
 
     if (!lensCanAnswer) {
       // Observation only: the normal terminal prompt appears.
@@ -145,7 +145,8 @@ class ClaudeAdapter {
       return undefined;
     }
 
-    const pending = this.city.request(requestId, agentId, q.question, options, "lens");
+    // Like "Other" in the terminal, the session takes an answer in the user's own words.
+    const pending = this.city.request(requestId, agentId, q.question, options, "lens", { freeText: true });
     let timer;
     const timeout = new Promise((resolve) => (timer = setTimeout(() => resolve(null), LENS_ANSWER_WAIT_MS)));
     const answer = await Promise.race([pending, timeout]);
@@ -171,7 +172,8 @@ class ClaudeAdapter {
     const requestId = p.tool_use_id;
     const sent = this.lensAnswers.get(requestId);
     if (sent !== undefined) {
-      const echoed = JSON.stringify(p.tool_response || "").includes(sent);
+      // Compare as JSON text, so quotes in a spoken or typed answer still match.
+      const echoed = JSON.stringify(p.tool_response || "").includes(JSON.stringify(sent).slice(1, -1));
       this.log("claude session reports answer", requestId, "lensAnswer", sent, "echoedBySession", echoed);
       // "Sent" is only claimed when the session's own tool result carries the Lens answer.
       if (echoed) this.city.ack(requestId, sent);

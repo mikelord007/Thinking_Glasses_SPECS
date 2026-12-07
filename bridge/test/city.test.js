@@ -221,3 +221,43 @@ test("claude: without a Lens the question stays in the terminal", async () => {
   assert.equal(out, undefined);
   assert.equal(events.at(-1).replyChannel, "terminal");
 });
+
+test("a request that takes free text accepts the user's own words, tidied", async () => {
+  const { city, events } = makeCity();
+  city.spawn("c1", "worker", "w");
+  const pending = city.request("r1", "c1", "Q?", ["A", "B"], "lens", { freeText: true });
+  assert.equal(events.at(-1).freeText, true);
+  city.answer("r1", "   ");
+  city.answer("r1", "  use  both,\nplease ");
+  assert.equal(await pending, "use both, please");
+});
+
+test("claude: a three-option question is answerable in the Lens, in the user's own words", async () => {
+  const events = [];
+  const city = new City((e) => events.push(e), () => {});
+  const adapter = new ClaudeAdapter(city, () => {}, { lensConnected: () => true });
+  const base = { session_id: "s", cwd: __dirname };
+  const questions = [{ question: "Q?", multiSelect: false, options: [{ label: "A" }, { label: "B" }, { label: "C" }] }];
+  const hook = adapter.handleHook({ ...base, hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_use_id: "t1", tool_input: { questions } });
+  await Promise.resolve();
+  const req = events.at(-1);
+  assert.equal(req.replyChannel, "lens");
+  assert.equal(req.freeText, true);
+  assert.deepEqual(req.options, ["A", "B", "C"]);
+  city.answer("t1", 'say "both" please');
+  const out = await hook;
+  assert.deepEqual(out.hookSpecificOutput.updatedInput.answers, { "Q?": 'say "both" please' });
+  await adapter.handleHook({ ...base, hook_event_name: "PostToolUse", tool_name: "AskUserQuestion", tool_use_id: "t1", tool_response: { answers: { "Q?": 'say "both" please' } } });
+  assert.equal(events.at(-1).type, "input_ack");
+});
+
+test("claude: several questions at once stay in the terminal", async () => {
+  const events = [];
+  const city = new City((e) => events.push(e), () => {});
+  const adapter = new ClaudeAdapter(city, () => {}, { lensConnected: () => true });
+  const q = { question: "Q?", multiSelect: false, options: [{ label: "A" }, { label: "B" }] };
+  const out = await adapter.handleHook({ session_id: "s", cwd: __dirname, hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_use_id: "t1", tool_input: { questions: [q, { ...q, question: "R?" }] } });
+  assert.equal(out, undefined);
+  assert.equal(events.at(-1).replyChannel, "terminal");
+  assert.equal(events.at(-1).freeText, undefined);
+});

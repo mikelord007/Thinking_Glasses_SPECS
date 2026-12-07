@@ -22,9 +22,11 @@ npm test
    until it ends.
 
 Sub-agents appear as workers in the district that owns the file they touch.
-`AskUserQuestion` with one question and at most two options is offered in the
-Lens; anything else shows "Reply in terminal". The card shows "Sent" only after
-the session reports the answer back.
+A single-select `AskUserQuestion` with one question is offered in the Lens: the
+card shows its options (up to four) and a reply field for an answer in your own
+words, spoken (the field's microphone) or typed. Several questions at once, or a
+multi-select question, show "Reply in terminal". The card shows "Sent" only
+after the session reports the answer back.
 
 ## One Codex session
 

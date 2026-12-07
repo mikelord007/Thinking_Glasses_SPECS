@@ -14,7 +14,7 @@ const { Inventory, relativeToRepo } = require("./inventory");
 const { agentFile, agentFileDone } = require("./files");
 
 const PARENT = "parent";
-const MAX_LENS_OPTIONS = 2;
+const MAX_LENS_OPTIONS = 4; // the card shows up to four
 
 class CodexAdapter {
   constructor(city, log, { lensConnected, port = 4500, prompt = null, cwd = null, planMode = false }) {

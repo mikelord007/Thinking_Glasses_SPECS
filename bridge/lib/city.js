@@ -4,6 +4,7 @@
 // district moves and guarantees that an answer is delivered to its request at
 // most once.
 const MOVE_DWELL_MS = 4000;
+const MAX_FREE_TEXT = 1000; // characters of a spoken or typed answer
 const LEGACY_MAX_FILES = 4; // v1 `buildings`: files shown per building
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -211,9 +212,9 @@ class City {
    * Raise a hand. Resolves with the answer the Lens chose, or null when the
    * request is cleared without a Lens answer.
    */
-  request(requestId, agentId, question, options, replyChannel) {
+  request(requestId, agentId, question, options, replyChannel, { freeText = false } = {}) {
     if (this.requests.has(requestId)) return Promise.resolve(null);
-    const r = { requestId, agentId, question, options, replyChannel, state: "pending", answer: null, resolve: null };
+    const r = { requestId, agentId, question, options, replyChannel, freeText: !!freeText, state: "pending", answer: null, resolve: null };
     this.requests.set(requestId, r);
     const p = new Promise((resolve) => (r.resolve = resolve));
     this.emit(this._requestEvent(r));
@@ -221,7 +222,10 @@ class City {
   }
 
   _requestEvent(r) {
-    return { type: "input_request", requestId: r.requestId, agentId: r.agentId, question: r.question, options: r.options, replyChannel: r.replyChannel };
+    const e = { type: "input_request", requestId: r.requestId, agentId: r.agentId, question: r.question, options: r.options, replyChannel: r.replyChannel };
+    // Only present when the session takes an answer in the user's own words.
+    if (r.freeText && r.replyChannel === "lens") e.freeText = true;
+    return e;
   }
 
   /** The provider can no longer take a Lens answer for this request. */
@@ -241,7 +245,11 @@ class City {
     if (r.state !== "pending" || r.replyChannel !== "lens") {
       return this.log("duplicate or late answer ignored", requestId, answer);
     }
-    if (!r.options.includes(answer)) return this.log("answer is not one of the options, ignored", requestId, answer);
+    if (!r.options.includes(answer)) {
+      // The user's own words, spoken or typed in the Lens.
+      answer = String(answer).replace(/\s+/g, " ").trim().slice(0, MAX_FREE_TEXT);
+      if (!r.freeText || answer === "") return this.log("answer is not one of the options, ignored", requestId, answer);
+    }
     r.state = "answered";
     r.answer = answer;
     this.log("answer accepted once", requestId, answer);
@@ -281,4 +289,4 @@ class City {
   }
 }
 
-module.exports = { City, MOVE_DWELL_MS };
+module.exports = { City, MOVE_DWELL_MS, MAX_FREE_TEXT };

@@ -38,7 +38,7 @@ File = { path, name, plot, tier, lines }
 | `file_removed` | `district`, `path` | The file was deleted; its plot is free. |
 | `agent_spawn` | `agentId`, `role` (`parent`\|`worker`), `label` | A figure appears. The parent stands in the town square. |
 | `agent_activity` | `agentId`, `building` (district id or `square`), `action` (`edit`\|`read`\|`run`\|`think`\|`idle`), `file?` (basename), `path?` (repo-relative), `tier?`, `lines?`, `module?`, `detail?` | The figure stands in that district and works. When `path` is present that building is highlighted, and `tier`/`lines` are its current values (an agent's edit can change them). |
-| `input_request` | `requestId`, `agentId`, `question`, `options` (string[]), `replyChannel` (`lens`\|`terminal`) | The worker raises its hand and gets a "?" bubble. `terminal` means the card shows "Reply in terminal" and no answer buttons. |
+| `input_request` | `requestId`, `agentId`, `question`, `options` (string[], up to 4), `replyChannel` (`lens`\|`terminal`), optional `freeText` (true) | The worker raises its hand and gets a "?" bubble. `terminal` means the card shows "Reply in terminal" and no answer buttons. With `freeText` the card also has a reply field (speech-to-text or keyboard) and the `answer` may be any text up to 1000 characters; without it the answer must be one of `options`. |
 | `input_ack` | `requestId`, `answer` | The session accepted the answer. The card shows "Sent" and closes. |
 | `resume` | `requestId?`, `agentId` | Work resumed. The hand lowers and the bubble clears. |
 | `agent_done` | `agentId` | The worker finished; it leaves the city and frees its place (it returns if it reports activity again). |
