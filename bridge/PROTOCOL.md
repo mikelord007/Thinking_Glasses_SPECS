@@ -85,7 +85,7 @@ These describe what stands beside the city. They do not change districts, files 
 | `git_graph` | `state` (`ok`\|`no-git`\|`unborn`), `head` {`branch`, `detached`, `sha`}, `truncated`, `lanes`, `commits[]` {`sha`, `short`, `subject`, `parents[]`, `parentsShown[]`, `refs[]`, `isHead`, `isMerge`, `row`, `lane`, `files[]` {`district`, `path`}} | The newest commits (24 at most), newest first. `row`/`lane` place a station; `parentsShown` are the parents inside the window (a merge has two); `files` are the files that commit changed that exist in the city. |
 | `architecture` | `edges[]` {`from`, `to` (district ids), `kind` (`import`\|`folder`), `count`, `example`}; and (v2) `version: 2`, `repo`, `summary`, `headline`, `components[]`, `connections[]`, `limits` | Legacy `edges`: relations between districts (`import` is a verified import/require between files; `folder` is one folder inside another). The v2 fields are the **architecture model**: a few large named parts of the project and labelled, evidence-backed links between them. See [Architecture model](#architecture-model-architecture-v2). A Lens that ignores the v2 fields keeps working. |
 | `repo_op` | `op` (`push`\|`pull`\|`clone`\|`commit`), `ok`, `remote`, `district` | An agent ran that git operation and this was its result. Sent once, never replayed. A `commit` is not a `push`. |
-| `instruction_status` | `id`, `state` (`sent`\|`queued`\|`handoff`\|`failed`), `text`, `detail` | What became of an `instruction`. `handoff`: it could not be delivered; the Lens shows `text` to type in the terminal. |
+| `instruction_status` | `id`, `state` (`sent`|`queued`|`waiting`|`handoff`|`failed`), `text`, `detail` | What became of an `instruction`; a later status for the same `id` replaces the earlier one. `sent`: the agent has it and is starting on it. `queued`: the agent is busy and gets it when its current turn ends. `waiting` (new): the agent is idle and nothing could start it yet; the bridge keeps it, with its pictures, and gives it at the next opportunity (for Claude: the next prompt typed in its terminal, or a channel message being taken), then sends `sent` for the same `id` (or `handoff` if the session ends first). Show it as pending, not failed: words to type are not needed. `handoff`: it could not be delivered (no agent attached, or the session ended while it waited); the Lens shows `text` to type in the terminal. `detail` is always a complete sentence for the wearer and names any re-routing ("Given to the parent to pass on to Tests …"). |
 
 Events sent in answer to `hello` (the snapshot) carry `replayed: true`, except `session_start`.
 The Lens rebuilds state from them and plays no sound or animation for them.
@@ -486,7 +486,8 @@ Example (this repository, trimmed to 4 of 7 components, 3 of 6 connections and 2
   `POST http://127.0.0.1:8787/answer` with a City -> feed message as JSON body -> `{ok, replies[]}`.
 - Images: `GET /preview/<version>.png` -> the screenshot named by `preview_update.image`.
 - Models: `GET /model/<version>.glb` (or `.gltf`) -> the bridge's own copy of that version of the model named by `model_update.url` (`model/gltf-binary` / `model/gltf+json`). Only the last 3 versions are kept.
-- Agent tools: `POST /mcp` -> an MCP server (Streamable HTTP, JSON responses only; `GET` answers 405) with `show_web`, `show_model`, `clear_output`, `get_room_context`, `list_room_contexts`. See README.
+- Agent tools: `POST /mcp` -> an MCP server (Streamable HTTP, JSON responses) with `show_web`, `show_model`, `clear_output`, `get_room_context`, `list_room_contexts`, `describe_architecture`. `GET /mcp` with `Accept: text/event-stream` opens the server-to-client stream that carries Claude Code channel messages (`notifications/claude/channel`); other `GET`s answer 405. See README.
+- Wake-up hook: `POST /hook/claude/wait` (hook payload as body) is held until it answers `{deliver: text}`, `{again: true}` (ask again, every 5 minutes) or `{stop: true}`.
 - Debugging: `GET /city` -> the current `session_start` object; `GET /preview` -> the current `preview_update`; `GET /model` -> the current `model_update`; `GET /health`.
 - Both need Lens Studio's Project Settings -> "Allow Experimental API" (plain `ws://`/`http://`).
 
@@ -496,7 +497,7 @@ Example (this repository, trimmed to 4 of 7 components, 3 of 6 connections and 2
 |------|--------|---------|
 | `hello` | `client` | Sent on connect; the bridge replays current session state. |
 | `answer` | `requestId`, `answer` | The option the user pinched. Delivered to the session exactly once. |
-| `instruction` | `id`, `agentId`, `text` | A fresh instruction the user confirmed in the Lens, for the parent agent. Answered by `instruction_status` with the same `id`. Optional `attachments`, `context`: see below. |
+| `instruction` | `id`, `agentId`, `text` | A fresh instruction the user confirmed in the Lens. `agentId`: who it is for, `"parent"` (or absent) or a worker's `agentId` from `agent_spawn` (see "Talking to one agent" below). Answered by `instruction_status` with the same `id`. Optional `attachments`, `context`: see below. |
 | `preview_refresh` | | Take a new screenshot of the project's page now. |
 
 ### Context from the room (optional fields of `instruction`)
@@ -526,7 +527,28 @@ context?: {
   marked region and the measurements, each labelled "measured on the glasses" or "from the Lens Studio
   simulator" by `source`, and `notes`. Codex gets the same text plus the pictures as `localImage` inputs.
 - `instruction_status.detail` says what went along, e.g. "Claude is starting on it, with 2 pictures and the
-  measurements." On `handoff` it says the pictures and measurements were not passed on (nothing is stored).
+  measurements." Pictures are never dropped: whatever the state, the capture stays available to the agent through
+  the MCP tool `get_room_context` (the newest 5 of this bridge run), and once a session is attached they are saved
+  in its project; a `waiting` or `handoff` detail says so.
+
+### Talking to one agent (`instruction.agentId`)
+
+| Addressed to | Claude Code | Codex |
+|---|---|---|
+| the parent (`"parent"` or absent) | the parent, as below | a new turn on the root thread (queued behind a running one) |
+| a running worker | the parent, asked to pass it on word for word with `SendMessage` (Claude Code lets only the parent message a running subagent). Detail: "Given to the parent to pass on to <label> (only the parent can message a running subagent). …" | that worker's thread itself: `turn/steer` into its current turn ("Given to <label> directly, in the work it is doing now."), or `turn/start` when it is idle ("<label> is starting on it.") |
+| a finished worker | the parent, told the worker has finished. Detail: "<label> has finished and cannot take messages, so it went to the parent instead. …" | the parent ("<label> has finished, so it went to the parent instead. …") |
+| an `agentId` the session does not know | the parent ("That agent is not in this Claude session, so it went to the parent. …") | the parent (same wording for Codex) |
+
+### How an instruction reaches Claude Code
+
+First match wins: a Stop hook held open (opt-in `--claude-hold-stop`) → `sent`; Claude working → `queued`, given at
+the Stop that ends the turn; the wake-up hook (`hooks/claude-wake.js`, an `asyncRewake` hook `setup.js` installs)
+waiting → `sent`, Claude starts a turn although it was idle; a Claude Code MCP client holding the bridge's stream →
+a channel message, `waiting` until the session's next prompt hook shows it started (then `sent`; once a session has
+taken one, later ones are `sent` at once), and if no turn starts within 20 s the detail says so and it stays
+`waiting`; otherwise `waiting`, given with the next prompt typed in the terminal (UserPromptSubmit
+`additionalContext`) or at the next Stop. No session attached → `handoff`.
 
 Rules the city relies on:
 
