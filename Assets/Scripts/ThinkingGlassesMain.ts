@@ -476,6 +476,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       question: req.question,
       options: req.options,
       replyChannel: req.replyChannel,
+      freeText: req.freeText && req.replyChannel === "lens",
     });
     // Posed once on open, then it stays put: looking away never moves or closes it.
     const bottom = this.city.localToWorld(cardBottomLocal(lot));

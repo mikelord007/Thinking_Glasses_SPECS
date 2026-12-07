@@ -69,7 +69,7 @@ export interface RequestState {
   requestId: string;
   askedBy: string;             // agentId from the event, verbatim
   ownerAgentId: string;        // figure that shows the hand + bubble: askedBy if known, else the parent's id, else ""
-  question: string; options: string[]; replyChannel: ReplyChannel;
+  question: string; options: string[]; replyChannel: ReplyChannel; freeText: boolean;
   status: RequestStatus; notified: boolean; answerSent: boolean; answer: string;
 }
 export type CityEffect =
@@ -385,7 +385,7 @@ export class ThinkingGlassesCityState {
     const request: RequestState = {
       requestId: e.requestId, askedBy: askedBy, ownerAgentId: owner ? owner.agentId : "",
       question: e.question || "", options: (e.options || []).slice(0),
-      replyChannel: e.replyChannel,
+      replyChannel: e.replyChannel, freeText: e.freeText === true,
       status: "pending", notified: false, answerSent: false, answer: "",
     };
     this.requests.push(request);

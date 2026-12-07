@@ -7,6 +7,7 @@ import {TGResolveTwoClicksScenario} from "./TGResolveScenarios"
 import {TGDismissCardScenario} from "./TGDismissCardScenario"
 import {TGRepoCityScenario} from "./TGRepoCityScenario"
 import {TGWorkerLeavesScenario} from "./TGWorkerLeavesScenario"
+import {TGOwnWordsScenario} from "./TGOwnWordsScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -19,5 +20,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c3-dismiss-card-bubble-returns", typename: TGDismissCardScenario.getTypeName()},
     {id: "c4-repo-city-stable-plots", typename: TGRepoCityScenario.getTypeName()},
     {id: "c5-finished-worker-leaves", typename: TGWorkerLeavesScenario.getTypeName()},
+    {id: "c6-answer-in-own-words", typename: TGOwnWordsScenario.getTypeName()},
   ]
 }

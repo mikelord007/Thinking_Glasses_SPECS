@@ -123,6 +123,8 @@ export interface InputRequestEvent extends BaseEvent {
   question: string;
   options: string[];
   replyChannel: ReplyChannel;
+  /** The session also takes an answer in the user's own words (spoken or typed). */
+  freeText?: boolean;
 }
 export interface InputAckEvent extends BaseEvent {
   type: "input_ack";
@@ -174,7 +176,7 @@ export const CLIENT_NAME = "thinking-glasses";
 export const MAX_DISTRICTS = 10;
 export const MAX_SIDE = 10;
 export const MAX_TIER = 5;
-export const MAX_CARD_OPTIONS = 3;
+export const MAX_CARD_OPTIONS = 4;
 const MAX_V1_BUILDINGS = 3;
 const MAX_V1_FILES = 4;
 const MAX_FILES_PER_DISTRICT = MAX_SIDE * MAX_SIDE;
@@ -393,6 +395,7 @@ export function parseEvent(input: string | object): FeedEvent | null {
         type: "input_request", seq, requestId: str(m.requestId), agentId: str(m.agentId),
         question: str(m.question), options: strList(m.options, MAX_CARD_OPTIONS),
         replyChannel: m.replyChannel === "terminal" ? "terminal" : "lens",
+        freeText: m.freeText === true && m.replyChannel !== "terminal",
       };
     case "input_ack":
       if (!str(m.requestId)) return null;
