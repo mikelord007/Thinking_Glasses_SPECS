@@ -117,6 +117,18 @@ test("claude: with a held Stop, an instruction starts the next turn at once", as
   assert.equal(statuses.at(-1).state, "sent");
 });
 
+test("claude: a held Stop whose session hung up takes no instruction", async () => {
+  const { statuses, adapter, hook } = setup({ holdStopMs: 5000 });
+  await hook("SessionStart");
+  await hook("UserPromptSubmit", { prompt: "build the page" });
+  const stop = hook("Stop");
+  await new Promise((r) => setImmediate(r));
+  adapter.stopHookGone(); // the Claude process exited while its Stop was held
+  assert.equal(await stop, undefined);
+  assert.equal(adapter.instruct("i1", "Make it green"), "handoff");
+  assert.equal(statuses.at(-1).state, "handoff");
+});
+
 test("claude: a held Stop lets go when its time is up", async () => {
   const { hook } = setup({ holdStopMs: 30 });
   await hook("SessionStart");

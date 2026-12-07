@@ -211,6 +211,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/hook/claude") {
       const payload = JSON.parse((await readBody(req)) || "{}");
+      // A held Stop whose caller hangs up (Claude exited) must not take an instruction.
+      if (payload.hook_event_name === "Stop") res.on("close", () => !res.writableEnded && claude.stopHookGone());
       const out = await claude.handleHook(payload);
       return sendJson(res, 200, out);
     }

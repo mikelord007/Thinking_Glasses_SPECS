@@ -338,6 +338,16 @@ class ClaudeAdapter {
     return state;
   }
 
+  /**
+   * The held Stop hook's request went away unanswered (the Claude process exited or was
+   * killed): nothing is listening, so later instructions must not be reported as sent.
+   */
+  stopHookGone() {
+    if (!this.heldStop) return;
+    this.log("claude held Stop dropped: the session's hook request closed");
+    this._releaseStop(undefined);
+  }
+
   _releaseStop(output) {
     const held = this.heldStop;
     this.heldStop = null;
