@@ -33,6 +33,8 @@ export const RuntimeNames = {
   bubblePrefix: "Bubble_", // CityRoot/BubblesRoot/Bubble_<agentId>
   handRaisedMarker: "HandRaised", // child of a figure, enabled iff the hand is up
   outline: "Outline", // child of a figure, enabled iff hovered via its bubble
+  figurePick: "FigurePick", // child of a figure - Interactable pinch target around the body
+  chipPrefix: "Chip_", // activity chip above a figure - Interactable pinch target for the same agent
   bubbleGlow: "HoverGlow",
   districtsRoot: "DistrictsRoot", // CityRoot/DistrictsRoot
   districtPrefix: "District_", // CityRoot/DistrictsRoot/District_<districtId>

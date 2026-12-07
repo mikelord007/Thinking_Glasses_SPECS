@@ -52,7 +52,12 @@ export interface DistrictSpec {
 interface BaseEvent {
   /** Only grows. 0 when the sender did not provide one (e.g. a test injection). */
   seq: number;
+  /** True for an event re-sent as part of a snapshot (reconnect): state only, no alert, sound or animation. */
+  replayed?: boolean;
 }
+
+export type ModelScope = "" | "agent" | "session";
+export type DoneOutcome = "success" | "failed" | "cancelled";
 
 export interface SessionStartEvent extends BaseEvent {
   type: "session_start";
@@ -99,6 +104,19 @@ export interface AgentSpawnEvent extends BaseEvent {
   agentId: string;
   role: AgentRole;
   label: string;
+  /** What this agent was asked to do, in a few words. */
+  task?: string;
+  /** Model id when the provider tells; `modelScope` says whether it is this agent's own or the session default. */
+  model?: string;
+  modelScope?: ModelScope;
+}
+/** Later facts about an agent (its task or model became known). */
+export interface AgentInfoEvent extends BaseEvent {
+  type: "agent_info";
+  agentId: string;
+  task?: string;
+  model?: string;
+  modelScope?: ModelScope;
 }
 export interface AgentActivityEvent extends BaseEvent {
   type: "agent_activity";
@@ -139,6 +157,86 @@ export interface ResumeEvent extends BaseEvent {
 export interface AgentDoneEvent extends BaseEvent {
   type: "agent_done";
   agentId: string;
+  /** How the worker ended; "success" when the provider does not say. */
+  outcome: DoneOutcome;
+}
+
+// ---- Events beside the city reducer (boards, graphs, effects) ----------------
+
+/** An observed repository operation and its result (drives the push / pull / clone effects). */
+export interface RepoOpEvent extends BaseEvent {
+  type: "repo_op";
+  op: "push" | "pull" | "clone" | "commit";
+  ok: boolean;
+  /** Remote name or host when known, e.g. "origin" or "github.com". */
+  remote: string;
+  /** District that received changes (pull), "" when unknown. */
+  district: string;
+}
+/** A screenshot of the project's own web page, served by the bridge. */
+export interface PreviewUpdateEvent extends BaseEvent {
+  type: "preview_update";
+  configured: boolean;
+  status: "idle" | "capturing" | "ok" | "failed";
+  /** 0 = no successful capture yet. */
+  version: number;
+  /** Path on the bridge, e.g. "/preview/3.png"; "" when there is none. */
+  image: string;
+  pageUrl: string;
+  width: number;
+  height: number;
+  capturedAt: number;
+  error: string;
+  /** Element whose background was measured, and its computed colour "#rrggbb" ("" unknown). */
+  selector: string;
+  background: string;
+}
+export interface GitCommitSpec {
+  sha: string;
+  short: string;
+  subject: string;
+  parents: string[];
+  refs: string[];
+  isHead: boolean;
+  isMerge: boolean;
+  row: number;
+  lane: number;
+  files: { district: string; path: string }[];
+}
+export interface GitGraphEvent extends BaseEvent {
+  type: "git_graph";
+  state: "ok" | "no-git" | "unborn";
+  branch: string;
+  detached: boolean;
+  truncated: boolean;
+  lanes: number;
+  commits: GitCommitSpec[];
+}
+export interface ArchitectureEdge {
+  from: string;
+  to: string;
+  kind: "import" | "folder";
+  count: number;
+  example: string;
+}
+export interface ArchitectureEvent extends BaseEvent {
+  type: "architecture";
+  edges: ArchitectureEdge[];
+}
+/** What became of an instruction the Lens sent. */
+export interface InstructionStatusEvent extends BaseEvent {
+  type: "instruction_status";
+  id: string;
+  /** sent: the agent has it; queued: it gets it when its turn ends; handoff: type it in the terminal; failed. */
+  state: "sent" | "queued" | "handoff" | "failed";
+  text: string;
+  detail: string;
+}
+
+export type SideEvent = RepoOpEvent | PreviewUpdateEvent | GitGraphEvent | ArchitectureEvent | InstructionStatusEvent;
+const SIDE_TYPES: string[] = ["repo_op", "preview_update", "git_graph", "architecture", "instruction_status"];
+export function isSideEvent(e: FeedEvent): e is SideEvent {
+  return SIDE_TYPES.indexOf(e.type) >= 0;
 }
 export interface SessionEndEvent extends BaseEvent {
   type: "session_end";
@@ -153,12 +251,14 @@ export type FeedEvent =
   | FileTouchEvent
   | FileRemovedEvent
   | AgentSpawnEvent
+  | AgentInfoEvent
   | AgentActivityEvent
   | InputRequestEvent
   | InputAckEvent
   | ResumeEvent
   | AgentDoneEvent
-  | SessionEndEvent;
+  | SessionEndEvent
+  | SideEvent;
 
 /** City -> feed. */
 export interface HelloMessage {
@@ -170,13 +270,24 @@ export interface AnswerMessage {
   requestId: string;
   answer: string;
 }
-export type CityMessage = HelloMessage | AnswerMessage;
+/** A fresh instruction for an agent (not an answer to a question). */
+export interface InstructionMessage {
+  type: "instruction";
+  id: string;
+  agentId: string;
+  text: string;
+}
+export interface PreviewRefreshMessage {
+  type: "preview_refresh";
+}
+export type CityMessage = HelloMessage | AnswerMessage | InstructionMessage | PreviewRefreshMessage;
 
 export const CLIENT_NAME = "thinking-glasses";
 export const MAX_DISTRICTS = 10;
 export const MAX_SIDE = 10;
 export const MAX_TIER = 5;
 export const MAX_CARD_OPTIONS = 4;
+export const MAX_COMMITS = 24;
 const MAX_V1_BUILDINGS = 3;
 const MAX_V1_FILES = 4;
 const MAX_FILES_PER_DISTRICT = MAX_SIDE * MAX_SIDE;
@@ -202,10 +313,18 @@ export interface SessionFeed {
   sendAnswer(requestId: string, answer: string): boolean;
   /** True while an answer could be delivered right now. */
   isReady(): boolean;
+  /** Send any other city -> feed message. False when it could not be handed over. */
+  send(message: CityMessage): boolean;
+  /** Base URL for files the feed serves (web preview images), "" when it serves none. */
+  getFileBase(): string;
   onEvent: ((e: FeedEvent) => void) | null;
   onStatus: ((s: FeedStatus) => void) | null;
   /** An answer that sendAnswer() accepted could not be delivered after all. */
   onAnswerFailed: ((requestId: string) => void) | null;
+}
+
+function modelScope(v: any): ModelScope {
+  return v === "agent" || v === "session" ? v : "";
 }
 
 function str(v: any, fallback: string = ""): string {
@@ -317,6 +436,12 @@ export function parseEvent(input: string | object): FeedEvent | null {
       return null;
     }
   }
+  const e = parseEventBody(m);
+  if (e && m && m.replayed === true) e.replayed = true;
+  return e;
+}
+
+function parseEventBody(m: any): FeedEvent | null {
   if (!m || typeof m !== "object" || typeof m.type !== "string") return null;
   const seq = typeof m.seq === "number" && isFinite(m.seq) ? m.seq : 0;
 
@@ -373,7 +498,18 @@ export function parseEvent(input: string | object): FeedEvent | null {
         type: "agent_spawn", seq, agentId: str(m.agentId),
         role: m.role === "parent" ? "parent" : "worker",
         label: str(m.label, str(m.agentId)),
+        task: str(m.task), model: str(m.model), modelScope: modelScope(m.modelScope),
       };
+    case "agent_info": {
+      if (!str(m.agentId)) return null;
+      const e: AgentInfoEvent = { type: "agent_info", seq, agentId: str(m.agentId) };
+      if (str(m.task)) e.task = str(m.task);
+      if (str(m.model)) {
+        e.model = str(m.model);
+        e.modelScope = modelScope(m.modelScope);
+      }
+      return e;
+    }
     case "agent_activity": {
       if (!str(m.agentId)) return null;
       const e: AgentActivityEvent = {
@@ -408,7 +544,70 @@ export function parseEvent(input: string | object): FeedEvent | null {
     }
     case "agent_done":
       if (!str(m.agentId)) return null;
-      return { type: "agent_done", seq, agentId: str(m.agentId) };
+      return {
+        type: "agent_done", seq, agentId: str(m.agentId),
+        outcome: m.outcome === "failed" ? "failed" : m.outcome === "cancelled" ? "cancelled" : "success",
+      };
+    case "repo_op": {
+      const op = str(m.op);
+      if (op !== "push" && op !== "pull" && op !== "clone" && op !== "commit") return null;
+      return { type: "repo_op", seq, op: op, ok: m.ok !== false, remote: str(m.remote), district: str(m.district) };
+    }
+    case "preview_update": {
+      const st = str(m.status);
+      return {
+        type: "preview_update", seq, configured: m.configured !== false,
+        status: st === "capturing" || st === "ok" || st === "failed" ? st : "idle",
+        version: Math.max(0, int(m.version, 0)), image: str(m.image), pageUrl: str(m.pageUrl),
+        width: Math.max(1, int(m.width, 1024)), height: Math.max(1, int(m.height, 640)),
+        capturedAt: typeof m.capturedAt === "number" ? m.capturedAt : 0,
+        error: str(m.error), selector: str(m.selector), background: str(m.background),
+      };
+    }
+    case "git_graph": {
+      const st = str(m.state);
+      const commits: GitCommitSpec[] = [];
+      const list = Array.isArray(m.commits) ? m.commits : [];
+      for (let i = 0; i < list.length && commits.length < MAX_COMMITS; i++) {
+        const c = list[i];
+        if (!c || !str(c.sha)) continue;
+        const files: { district: string; path: string }[] = [];
+        const fl = Array.isArray(c.files) ? c.files : [];
+        for (let j = 0; j < fl.length && files.length < 12; j++) {
+          if (fl[j] && str(fl[j].district) && str(fl[j].path)) files.push({ district: str(fl[j].district), path: str(fl[j].path) });
+        }
+        commits.push({
+          sha: str(c.sha), short: str(c.short, str(c.sha).substring(0, 7)), subject: str(c.subject),
+          parents: strList(c.parentsShown !== undefined ? c.parentsShown : c.parents, 4), refs: strList(c.refs, 4),
+          isHead: c.isHead === true, isMerge: c.isMerge === true,
+          row: Math.max(0, int(c.row, commits.length)), lane: Math.max(0, int(c.lane, 0)), files: files,
+        });
+      }
+      const head = m.head && typeof m.head === "object" ? m.head : {};
+      return {
+        type: "git_graph", seq, state: st === "ok" || st === "unborn" ? st : "no-git",
+        branch: str(head.branch !== undefined ? head.branch : m.branch), detached: head.detached === true || m.detached === true,
+        truncated: m.truncated === true, lanes: Math.max(1, int(m.lanes, 1)), commits: commits,
+      };
+    }
+    case "architecture": {
+      const edges: ArchitectureEdge[] = [];
+      const list = Array.isArray(m.edges) ? m.edges : [];
+      for (let i = 0; i < list.length && edges.length < 40; i++) {
+        const e = list[i];
+        if (!e || !str(e.from) || !str(e.to)) continue;
+        edges.push({ from: str(e.from), to: str(e.to), kind: e.kind === "import" ? "import" : "folder", count: Math.max(1, int(e.count, 1)), example: str(e.example) });
+      }
+      return { type: "architecture", seq, edges: edges };
+    }
+    case "instruction_status": {
+      const st = str(m.state);
+      return {
+        type: "instruction_status", seq, id: str(m.id),
+        state: st === "sent" || st === "queued" || st === "handoff" ? st : "failed",
+        text: str(m.text), detail: str(m.detail),
+      };
+    }
     case "session_end":
       return { type: "session_end", seq, sessionId: str(m.sessionId) };
     default:

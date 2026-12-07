@@ -20,7 +20,10 @@ import { ThinkingGlassesModeBarUI } from "./ThinkingGlassesModeBarUI";
 import { ThinkingGlassesQuestionCardUI } from "./ThinkingGlassesQuestionCardUI";
 import { ThinkingGlassesLabelsUI } from "./ThinkingGlassesLabelsUI";
 import { ThinkingGlassesOffscreenArrowUI } from "./ThinkingGlassesOffscreenArrowUI";
-import { FeedEvent, FeedStatus, SessionFeed, parseEvent } from "./ThinkingGlassesProtocol";
+import { FeedEvent, FeedStatus, SessionFeed, SideEvent, isSideEvent, parseEvent } from "./ThinkingGlassesProtocol";
+import { ThinkingGlassesActivityChips } from "./ThinkingGlassesActivityChips";
+import { ThinkingGlassesInfoCard } from "./ThinkingGlassesInfoCard";
+import { activityPhrase, agentCardContent } from "./ThinkingGlassesAgentText";
 import { CityEffect, DistrictState, FileState, RequestState, ThinkingGlassesCityState } from "./ThinkingGlassesCityState";
 import { ThinkingGlassesCityController } from "./ThinkingGlassesCityController";
 import { ThinkingGlassesBubbleController } from "./ThinkingGlassesBubbleController";
@@ -104,6 +107,9 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   private city!: ThinkingGlassesCityController;
   private bubbles!: ThinkingGlassesBubbleController;
   private attention!: ThinkingGlassesAttentionController;
+  private chips!: ThinkingGlassesActivityChips;
+  private agentCard!: ThinkingGlassesInfoCard;
+  private lastAgentCardKey: string = "";
 
   private started: boolean = false;
   private startPending: boolean = false;
@@ -167,6 +173,18 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.attention.arrowFadeSec = this.arrowFadeSec;
     this.attention.chimeVolume = this.chimeVolume;
 
+    this.chips = new ThinkingGlassesActivityChips(this.bubblesRoot, this.vertexColorMaterial);
+    const uiRoot = this.questionCard.getSceneObject().getParent() || this.getSceneObject();
+    this.agentCard = new ThinkingGlassesInfoCard(uiRoot, "AgentCard", { width: 21, rows: 4, buttons: 0, viewDistanceCm: 85 });
+    this.agentCard.onClose = () => this.applyEffects(this.state.closeDetail());
+    const toggleAgent = (agentId: string) => this.applyEffects(this.state.toggleAgent(agentId));
+    this.city.onFigurePinched = toggleAgent;
+    this.chips.onChipPinched = toggleAgent;
+    this.chips.onChipHover = (agentId, hovered) => {
+      const figure = this.city.getFigure(agentId);
+      if (figure) figure.setOutline(hovered);
+    };
+
     // Pinches and hovers on the city.
     const toggleDistrict = (districtId: string) => {
       this.hoveredPath = "";
@@ -222,6 +240,8 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.city.update(dt);
     this.syncBubbleAnchors();
     this.bubbles.update(dt);
+    this.syncChips();
+    this.chips.update(dt, this.cameraPosition());
     this.attention.update(dt);
 
     if (this.sentTimer > 0) {
@@ -250,6 +270,9 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     this.state.reset();
     this.city.syncAll();
     this.bubbles.removeAll();
+    this.chips.removeAll();
+    this.agentCard.hide();
+    this.lastAgentCardKey = "";
     this.questionCard.hide();
     this.labels.hideInteriorTag();
     this.attention.reset();
@@ -314,7 +337,16 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
 
   /** The one entry for every session event, whichever feed produced it. */
   private handleEvent(e: FeedEvent): void {
+    if (isSideEvent(e)) {
+      this.handleSideEvent(e);
+      return;
+    }
     this.applyEffects(this.state.apply(e));
+  }
+
+  /** Events that are not city state: boards, graphs, effects. */
+  private handleSideEvent(_e: SideEvent): void {
+    // Wired feature by feature.
   }
 
   private applyEffects(effects: CityEffect[]): void {
@@ -327,6 +359,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       const fx = effects[i];
       if (fx.kind === "reset") {
         this.bubbles.removeAll();
+        this.chips.removeAll();
         this.sentTimer = 0;
         labelsDirty = true;
       } else if (fx.kind === "districtsChanged" || fx.kind === "sessionRefreshed" || fx.kind === "districtFiles") {
@@ -344,6 +377,7 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     }
 
     if (labelsDirty) this.refreshLabels();
+    this.refreshChipPhrases();
     this.refreshBubbles();
     this.syncBubbleAnchors();
     this.refreshDetail();
@@ -398,6 +432,28 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     }
   }
 
+  /** The words on each agent's activity chip follow its latest observed activity. */
+  private refreshChipPhrases(): void {
+    const agents = this.state.getAgents();
+    const seen: { [id: string]: boolean } = {};
+    for (let i = 0; i < agents.length; i++) {
+      seen[agents[i].agentId] = true;
+      this.chips.setPhrase(agents[i].agentId, activityPhrase(agents[i]));
+    }
+    const ids = this.chips.getAgentIds();
+    for (let i = 0; i < ids.length; i++) if (!seen[ids[i]]) this.chips.remove(ids[i]);
+  }
+
+  /** Per frame: chips follow their figures; the "?" bubble and an absent figure hide them. */
+  private syncChips(): void {
+    const ids = this.chips.getAgentIds();
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      this.chips.setSuppressed(id, this.bubbles.isVisible(id) || !this.city.isFigurePresent(id));
+      this.chips.setAnchorWorld(id, this.city.getChipAnchorWorld(id), this.city.getBubbleAnchorWorld(id));
+    }
+  }
+
   private syncBubbleAnchors(): void {
     const ids = this.bubbles.getAgentIds();
     for (let i = 0; i < ids.length; i++) {
@@ -423,6 +479,8 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
       this.sentTimer = 0;
     }
 
+    this.refreshAgentCard();
+
     const districtId = this.state.getOpenDistrictId();
     const district = districtId ? this.state.getDistrict(districtId) : null;
     if (district && !req) {
@@ -439,6 +497,28 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
     } else if (this.labels.isInteriorTagVisible()) {
       this.labels.hideInteriorTag();
       this.lastTagKey = "";
+    }
+  }
+
+  /** The agent card follows state: open for the agent whose detail is open, kept current while it works. */
+  private refreshAgentCard(): void {
+    const agentId = this.state.getOpenAgentId();
+    const agent = agentId ? this.state.getAgent(agentId) : null;
+    if (!agent) {
+      if (this.agentCard.isOpen()) this.agentCard.hide();
+      this.lastAgentCardKey = "";
+      return;
+    }
+    const content = agentCardContent(agent);
+    const key = agent.agentId + "|" + content.title + "|" + content.rows.map((r) => r.text).join("|");
+    if (key === this.lastAgentCardKey && this.agentCard.isOpen()) return;
+    const opening = !this.agentCard.isOpen() || this.lastAgentCardKey.indexOf(agent.agentId + "|") !== 0;
+    this.lastAgentCardKey = key;
+    this.agentCard.show(content);
+    if (opening) {
+      // Posed once on open, like the question card.
+      const lot = this.state.getDistrictLot(agent.building);
+      this.agentCard.setPose(this.city.localToWorld(cardBottomLocal(lot >= 0 ? lot : SQUARE_SLOT)), this.cameraPosition());
     }
   }
 
@@ -604,6 +684,23 @@ export class ThinkingGlassesMain extends BaseScriptComponent {
   }
   getChimePlayCount(): number {
     return this.started ? this.attention.getChimePlayCount() : 0;
+  }
+  /** Words on an agent's activity chip right now, "" when it shows none. */
+  getChipText(agentId: string): string {
+    return this.started ? this.chips.getShownPhrase(agentId) : "";
+  }
+  isChipReceded(agentId: string): boolean {
+    return this.started && this.chips.isReceded(agentId);
+  }
+  /** The agent whose card is open, "" when none. */
+  getOpenAgent(): string {
+    return this.started && this.agentCard.isOpen() ? this.state.getOpenAgentId() : "";
+  }
+  getAgentCardTitle(): string {
+    return this.started && this.agentCard.isOpen() ? this.agentCard.getTitle() : "";
+  }
+  getAgentCardRows(): string[] {
+    return this.started && this.agentCard.isOpen() ? this.agentCard.getRowTexts() : [];
   }
   /** Feed one protocol event (JSON text) through the same path as Replay and Live. */
   injectEvent(json: string): void {

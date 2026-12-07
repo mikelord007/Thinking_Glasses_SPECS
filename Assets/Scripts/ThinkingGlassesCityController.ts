@@ -34,6 +34,8 @@ export interface CityRefs {
 }
 
 const UNKNOWN_BUBBLE_HEIGHT_CM = 5.5;
+const CHIP_GAP_CM = 1.7;
+const CHIP_ABOVE_PLATE_CM = 1.7;
 const LOG = "[ThinkingGlassesCityController] ";
 
 export class ThinkingGlassesCityController {
@@ -42,6 +44,8 @@ export class ThinkingGlassesCityController {
   /** A file building was pinched / hovered in the open neighbourhood. */
   onFilePinched: ((districtId: string, path: string) => void) | null = null;
   onFileHover: ((districtId: string, path: string, hovered: boolean) => void) | null = null;
+  /** A figure was pinched (its own body, not its bubble or chip). */
+  onFigurePinched: ((agentId: string) => void) | null = null;
 
   private refs: CityRefs;
   private state: ThinkingGlassesCityState;
@@ -153,6 +157,29 @@ export class ThinkingGlassesCityController {
     const figure = this.getFigure(agentId);
     if (figure && !isNull(figure.root)) return figure.getWorldPosition();
     return this.localToWorld(parentSpotLocal());
+  }
+
+  /** True while the agent's figure stands in the city (a finished worker has left). */
+  isFigurePresent(agentId: string): boolean {
+    const figure = this.getFigure(agentId);
+    return !!figure && !isNull(figure.root) && figure.isPresent();
+  }
+
+  /**
+   * Where an agent's activity chip floats: above its head, and for a worker in
+   * a district above that district's pick box and name plate, so the chip is
+   * never hidden inside the block.
+   */
+  getChipAnchorWorld(agentId: string): vec3 {
+    const figure = this.getFigure(agentId);
+    if (!figure || isNull(figure.root)) return this.localToWorld(parentSpotLocal());
+    const top = figure.getTopWorldPosition();
+    let y = top.y + CHIP_GAP_CM;
+    const agent = this.state.getAgent(agentId);
+    const view = agent ? this.views[agent.building] : null;
+    const label = agent && view ? this.getDistrictLabelLocal(agent.building) : null;
+    if (label) y = Math.max(y, this.localToWorld(label).y + CHIP_ABOVE_PLATE_CM);
+    return new vec3(top.x, y, top.z);
   }
 
   getBubbleAnchorWorld(agentId: string): vec3 {
@@ -348,6 +375,12 @@ export class ThinkingGlassesCityController {
       this.figures[agentId] = figure;
       this.figureOrder.push(agentId);
       created = true;
+      const id = agentId;
+      const view = figure;
+      figure.onPinched = () => {
+        if (this.onFigurePinched) this.onFigurePinched(id);
+      };
+      figure.onHover = (hovered) => view.setOutline(hovered);
     }
 
     figure.setTargetLocalPosition(this.spotFor(agent), created || snap);

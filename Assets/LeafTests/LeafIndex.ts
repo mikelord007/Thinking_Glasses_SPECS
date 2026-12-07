@@ -8,6 +8,7 @@ import {TGDismissCardScenario} from "./TGDismissCardScenario"
 import {TGRepoCityScenario} from "./TGRepoCityScenario"
 import {TGWorkerLeavesScenario} from "./TGWorkerLeavesScenario"
 import {TGOwnWordsScenario} from "./TGOwnWordsScenario"
+import {TGAgentCardScenario} from "./TGAgentCardScenario"
 
 @component
 export class LeafIndex extends BaseScriptComponent {
@@ -21,5 +22,6 @@ export class LeafIndex extends BaseScriptComponent {
     {id: "c4-repo-city-stable-plots", typename: TGRepoCityScenario.getTypeName()},
     {id: "c5-finished-worker-leaves", typename: TGWorkerLeavesScenario.getTypeName()},
     {id: "c6-answer-in-own-words", typename: TGOwnWordsScenario.getTypeName()},
+    {id: "c7-agent-card-and-chips", typename: TGAgentCardScenario.getTypeName()},
   ]
 }

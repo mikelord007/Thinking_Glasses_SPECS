@@ -27,6 +27,9 @@ import {
   DistrictAddedEvent,
   DistrictSpec,
   FeedEvent,
+  AgentInfoEvent,
+  DoneOutcome,
+  ModelScope,
   FileAddedEvent,
   FileRemovedEvent,
   FileSpec,
@@ -64,6 +67,16 @@ export interface AgentState {
   path: string;                // path of the file it works on inside that district, "" when none
   action: AgentAction; file: string; module: string; detail: string;   // "" when none
   handRaised: boolean; done: boolean;
+  /** How it ended, once done. */
+  outcome: DoneOutcome;
+  /** What it was asked to do, "" when unknown. */
+  task: string;
+  /** Model id and whose it is ("agent" = its own, "session" = the session default), "" when unknown. */
+  model: string; modelScope: ModelScope;
+  /** The last thing it was seen doing (kept while idle, so the card can say what it did). */
+  lastAction: AgentAction; lastPath: string; lastDetail: string;
+  /** Counts every observed activity; the activity chip uses it to notice a new one. */
+  activitySeq: number;
 }
 export interface RequestState {
   requestId: string;
@@ -82,6 +95,8 @@ export type CityEffect =
   | { kind: "agentSpawned"; agentId: string }
   | { kind: "agentMoved"; agentId: string }
   | { kind: "agentChanged"; agentId: string }       // action / file / handRaised / done changed
+  | { kind: "agentInfo"; agentId: string }          // task / model became known
+  | { kind: "agentDone"; agentId: string; outcome: DoneOutcome }
   | { kind: "requestNew"; requestId: string }
   | { kind: "requestChanged"; requestId: string }   // status changed by a user intent
   | { kind: "requestAcked"; requestId: string }
@@ -89,6 +104,7 @@ export type CityEffect =
   | { kind: "detailChanged" };
 
 const DETAIL_NONE = "none";
+const AGENT_PREFIX = "agent:";
 const DISTRICT_PREFIX = "district:";
 const CARD_PREFIX = "card:";
 
@@ -114,6 +130,7 @@ export class ThinkingGlassesCityState {
       case "file_touch": return this.onFileTouch(e);
       case "file_removed": return this.onFileRemoved(e);
       case "agent_spawn": return this.onAgentSpawn(e);
+      case "agent_info": return this.onAgentInfo(e);
       case "agent_activity": return this.onAgentActivity(e);
       case "input_request": return this.onInputRequest(e);
       case "input_ack": return this.onInputAck(e);
@@ -302,7 +319,9 @@ export class ThinkingGlassesCityState {
     const agent: AgentState = {
       agentId: agentId, role: actualRole, label: label || agentId,
       building: SQUARE, path: "", action: "idle", file: "", module: "", detail: "",
-      handRaised: false, done: false,
+      handRaised: false, done: false, outcome: "success",
+      task: "", model: "", modelScope: "",
+      lastAction: "idle", lastPath: "", lastDetail: "", activitySeq: 0,
     };
     this.agents.push(agent);
     this.agentById[agentId] = agent;
@@ -314,7 +333,21 @@ export class ThinkingGlassesCityState {
     if (this.getAgent(e.agentId)) return [];
     const agent = this.addAgent(e.agentId, e.role, e.label);
     if (!agent) return [];
+    agent.task = e.task || "";
+    agent.model = e.model || "";
+    agent.modelScope = agent.model ? e.modelScope || "" : "";
     return [{ kind: "agentSpawned", agentId: agent.agentId }];
+  }
+
+  private onAgentInfo(e: AgentInfoEvent): CityEffect[] {
+    const agent = this.getAgent(e.agentId);
+    if (!agent) return [];
+    if (e.task) agent.task = e.task;
+    if (e.model) {
+      agent.model = e.model;
+      agent.modelScope = e.modelScope || "";
+    }
+    return [{ kind: "agentInfo", agentId: agent.agentId }];
   }
 
   private onAgentActivity(e: AgentActivityEvent): CityEffect[] {
@@ -359,6 +392,12 @@ export class ThinkingGlassesCityState {
     agent.module = e.module || "";
     agent.detail = e.detail || "";
     agent.done = false;
+    agent.activitySeq++;
+    if (e.action !== "idle") {
+      agent.lastAction = e.action;
+      agent.lastPath = fileKey;
+      agent.lastDetail = agent.detail;
+    }
     effects.push({ kind: "agentChanged", agentId: agent.agentId });
 
     if (district) {
@@ -457,9 +496,18 @@ export class ThinkingGlassesCityState {
   private onAgentDone(e: AgentDoneEvent): CityEffect[] {
     const agent = this.getAgent(e.agentId);
     if (!agent) return [];
+    if (agent.done) return [];
     agent.done = true;
+    agent.outcome = e.outcome || "success";
     agent.action = "idle";
-    return [{ kind: "agentChanged", agentId: agent.agentId }];
+    const effects: CityEffect[] = [{ kind: "agentChanged", agentId: agent.agentId }];
+    // Not for a snapshot replay: the exit was shown when it happened.
+    if (!e.replayed) effects.push({ kind: "agentDone", agentId: agent.agentId, outcome: agent.outcome });
+    if (this.getOpenAgentId() === agent.agentId && agent.role !== "parent") {
+      this.openDetail = DETAIL_NONE;
+      effects.push({ kind: "detailChanged" });
+    }
+    return effects;
   }
 
   private onSessionEnd(e: SessionEndEvent): CityEffect[] {
@@ -535,6 +583,11 @@ export class ThinkingGlassesCityState {
     return this.openDetail.indexOf(DISTRICT_PREFIX) === 0 ? this.openDetail.substring(DISTRICT_PREFIX.length) : "";
   }
 
+  /** The agent whose card is open, "" when none. */
+  getOpenAgentId(): string {
+    return this.openDetail.indexOf(AGENT_PREFIX) === 0 ? this.openDetail.substring(AGENT_PREFIX.length) : "";
+  }
+
   /** Name of the file last worked on in a district, "" when none. */
   getHighlightedFile(districtId: string): string {
     const d = this.getDistrict(districtId);
@@ -574,6 +627,21 @@ export class ThinkingGlassesCityState {
     const effects: CityEffect[] = [];
     this.releaseOpenCard(effects);
     this.openDetail = DETAIL_NONE;
+    effects.push({ kind: "detailChanged" });
+    return effects;
+  }
+
+  /** Opens an agent's card; pinching the same agent again closes it. */
+  toggleAgent(agentId: string): CityEffect[] {
+    const a = this.getAgent(agentId);
+    if (!a) return [];
+    if (this.getOpenAgentId() === a.agentId) {
+      this.openDetail = DETAIL_NONE;
+      return [{ kind: "detailChanged" }];
+    }
+    const effects: CityEffect[] = [];
+    this.releaseOpenCard(effects);
+    this.openDetail = AGENT_PREFIX + a.agentId;
     effects.push({ kind: "detailChanged" });
     return effects;
   }

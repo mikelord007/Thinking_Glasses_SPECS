@@ -15,6 +15,7 @@
 import {
   AgentAction,
   AgentRole,
+  CityMessage,
   FeedEvent,
   FeedStatus,
   SessionFeed,
@@ -134,6 +135,15 @@ export class ThinkingGlassesReplayFeed implements SessionFeed {
     }
   }
 
+  /** Replay has no agent behind it: nothing else can be delivered. */
+  send(_message: CityMessage): boolean {
+    return false;
+  }
+
+  getFileBase(): string {
+    return "";
+  }
+
   sendAnswer(requestId: string, answer: string): boolean {
     if (!this.started || !this.requestEmitted || this.answerSent) return false;
     if (requestId !== Replay.requestId) return false;
@@ -247,7 +257,7 @@ export class ThinkingGlassesReplayFeed implements SessionFeed {
   }
 
   private done(agentId: string): void {
-    this.emit({ type: "agent_done", seq: 0, agentId: agentId });
+    this.emit({ type: "agent_done", seq: 0, agentId: agentId, outcome: "success" });
   }
 
   /** Stamps the next seq of this run and hands the event to the listener. */

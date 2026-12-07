@@ -8,9 +8,15 @@
  * Expects: a parent SceneObject (FiguresRoot, city-local space), a vertex-colour
  * material (unlit, back-face culled) and update(dt) every frame from its owner.
  *
- * Must not: create colliders, Interactables or text (a figure is not a pinch
- * target), duplicate figure geometry, or hold domain state.
+ * The figure is a pinch target of its own (a box a little larger than the rig):
+ * pinching it asks for the agent's card. On a roof it can sit inside its
+ * district's pick box, so the activity chip above the skyline is the second,
+ * always reachable target for the same agent.
+ *
+ * Must not: create text, duplicate figure geometry, or hold domain state.
  */
+
+import { Interactable } from "InteractionKit.lspkg/Components/Interaction/Interactable/Interactable";
 
 import { AgentAction, AgentRole } from "./ThinkingGlassesProtocol";
 import { RuntimeNames, figureName } from "./ThinkingGlassesSceneContracts";
@@ -23,6 +29,7 @@ const OUTLINE_BELOW_FEET_CM = 0.15;
 const POSE_EASE_PER_SEC = 9;
 const RAISE_EASE_PER_SEC = 7;
 const MAX_DT = 0.1;
+const PICK_PAD_CM = 0.5;
 // A finished worker stays a moment so the eye can catch it, then shrinks away.
 const LEAVE_LINGER_SEC = 1.5;
 const LEAVE_SHRINK_SEC = 0.4;
@@ -31,6 +38,8 @@ export class ThinkingGlassesFigureView {
   readonly root: SceneObject;
   readonly agentId: string;
   readonly role: AgentRole;
+  onPinched: (() => void) | null = null;
+  onHover: ((hovered: boolean) => void) | null = null;
 
   private rig: FigureRig;
   private handMarker: SceneObject;
@@ -76,6 +85,7 @@ export class ThinkingGlassesFigureView {
     this.outline = makeChild(this.root, RuntimeNames.outline);
     this.buildOutline(material);
     this.outline.enabled = false;
+    this.buildPick();
 
     // Offset the phase per figure so a row of workers does not move in lockstep.
     let seed = 0;
@@ -240,6 +250,28 @@ export class ThinkingGlassesFigureView {
   }
 
   // ---- Private ---------------------------------------------------------------
+
+  private buildPick(): void {
+    const rig = this.rig;
+    // A box shape is centred on its object; the rig stands on its origin, so the
+    // pick box sits on a child raised to the middle of the body.
+    const pick = makeChild(this.root, RuntimeNames.figurePick);
+    pick.getTransform().setLocalPosition(new vec3(rig.centerLocal.x, (rig.topY + PICK_PAD_CM) / 2, rig.centerLocal.z));
+    const collider = pick.createComponent("Physics.ColliderComponent") as ColliderComponent;
+    const box = Shape.createBoxShape();
+    box.size = new vec3(rig.sizeCm.x + PICK_PAD_CM * 2, rig.topY + PICK_PAD_CM, rig.sizeCm.z + PICK_PAD_CM * 2);
+    collider.shape = box;
+    const interactable = pick.createComponent(Interactable.getTypeName()) as Interactable;
+    interactable.onTriggerEnd.add(() => {
+      if (!this.destroyed && this.onPinched) this.onPinched();
+    });
+    interactable.onHoverEnter.add(() => {
+      if (!this.destroyed && this.onHover) this.onHover(true);
+    });
+    interactable.onHoverExit.add(() => {
+      if (!this.destroyed && this.onHover) this.onHover(false);
+    });
+  }
 
   private applyPose(): void {
     const rig = this.rig;

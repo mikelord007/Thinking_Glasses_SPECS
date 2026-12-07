@@ -13,7 +13,7 @@
  * failure or close it only reports "disconnected" and keeps retrying.
  */
 
-import { CLIENT_NAME, FeedEvent, FeedStatus, SessionFeed, parseEvent } from "./ThinkingGlassesProtocol";
+import { CLIENT_NAME, CityMessage, FeedEvent, FeedStatus, SessionFeed, parseEvent } from "./ThinkingGlassesProtocol";
 
 const TAG = "[ThinkingGlassesLiveFeed] ";
 const RETRY_SEC = 3;
@@ -129,6 +129,37 @@ export class ThinkingGlassesLiveFeed implements SessionFeed {
     this.sent[requestId] = true;
     this.postAnswer(requestId, payload, this.generation);
     return true;
+  }
+
+  /** Any other message for the bridge (an instruction, a refresh request). Not retried. */
+  send(message: CityMessage): boolean {
+    if (!this.isReady()) return false;
+    const payload = JSON.stringify(message);
+    if (this.transport === "websocket" && this.socket) {
+      try {
+        this.socket.send(payload);
+      } catch (e) {
+        print(TAG + message.type + " send threw: " + e);
+        return false;
+      }
+      return true;
+    }
+    this.postMessage(payload);
+    return true;
+  }
+
+  getFileBase(): string {
+    return "http://" + this.address;
+  }
+
+  private async postMessage(payload: string): Promise<void> {
+    try {
+      await this.internetModule.fetch("http://" + this.address + "/answer", {
+        method: "POST", body: payload, headers: { "Content-Type": "application/json" },
+      });
+    } catch (e) {
+      print(TAG + "message post failed: " + e);
+    }
   }
 
   // ---------------------------------------------------------------- connect
