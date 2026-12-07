@@ -32,11 +32,11 @@
     $("fallback").hidden = false;
     $("scene").style.display = "none";
     $("mode-tag").hidden = true;
-    $("hint").textContent = "The 3D preview needs WebGL, which this browser does not offer. Screenshots from Lens Studio's Preview are shown instead.";
+    $("hint").textContent = "The 3D simulation needs WebGL, which this browser does not offer.";
     $("rail-status").textContent = "Not running: no WebGL in this browser.";
-    document.querySelector(".dock").hidden = true;
+    $("wheel").hidden = true;
     $("restart-btn").hidden = true; $("pause-btn").hidden = true;
-    $("card").innerHTML = '<p class="card-empty">The session runs inside the 3D preview, so it is not playing here.</p>';
+    $("card").innerHTML = '<p class="card-empty">The session runs inside the 3D simulation, so it is not playing here.</p>';
     Array.prototype.forEach.call(document.querySelectorAll("[data-go]"), function (b) {
       b.addEventListener("click", scrollToPreview);
     });
@@ -46,7 +46,7 @@
   // ---- State ---------------------------------------------------------------------
   var agents = {};
   var order = [];
-  var selected = null; // { type: "agent" | "district" | "commit" | "show", id }
+  var selected = null; // { type: "agent" | "district" | "commit" | "show" | "settings" | "session", id }
   var q = { open: false, request: null, choice: null, sending: false };
   var show = null;
   var soundOn = false, audio = null;
@@ -81,7 +81,7 @@
         city.reset(e.districts);
         closeQuestion(true);
         q = { open: false, request: null, choice: null, sending: false };
-        if (selected && selected.type !== "show") { selected = null; renderCard(); }
+        if (selected && (selected.type === "agent" || selected.type === "district" || selected.type === "commit")) { selected = null; renderCard(); }
         setStatus("Starting: the parent agent is reading the task.");
         $("rail-task").textContent = e.task;
         break;
@@ -112,7 +112,7 @@
         city.setAsking(e.agentId, true);
         city.setChip(e.agentId, "");
         chime();
-        toast("The API worker has a question. Click the “?” above the skyline.", 5200);
+        toast("The API worker has a question. Click the “?”.", 5200);
         break;
       case "input_ack":
         setQState("Sent");
@@ -136,7 +136,7 @@
         else if (e.op === "push") city.bolt("origin");
         else if (e.op === "commit") {
           city.addCommit();
-          toast("Committed. A commit has no animation of its own; it is a new station on the Git railway.", 4200);
+          toast("Committed: a new station on the Git railway.", 4200);
         }
         break;
       case "session_end":
@@ -144,7 +144,7 @@
     }
     renderAgents();
     updateStatus();
-    if (selected && (selected.type === "agent" || selected.type === "district")) renderCard();
+    if (selected && (selected.type === "agent" || selected.type === "district" || selected.type === "session")) renderCard();
   }
 
   function setStatus(t, waiting) {
@@ -153,7 +153,7 @@
     s.classList.toggle("waiting", !!waiting);
   }
   function updateStatus() {
-    if (session.ended) return setStatus("Finished: two workers done, one cancelled, then a commit and a push. Restart to watch it again.");
+    if (session.ended) return setStatus("Finished, committed and pushed. Restart to watch again.");
     if (session.requestOpen && !session.answered) return setStatus("Waiting for you: the API worker has a question.", true);
     var n = order.filter(function (id) { return agents[id] && agents[id].role === "worker" && agents[id].status !== "done" && agents[id].status !== "cancelled"; }).length;
     if (n) setStatus(n + (n === 1 ? " worker" : " workers") + " busy" + (session.paused ? " (paused)" : "") + ".");
@@ -213,7 +213,26 @@
   }
   function renderCard() {
     var card = $("card");
-    if (!selected) { card.innerHTML = '<p class="card-empty">Click a figure or a district in the city, or pick an agent above.</p>'; return; }
+    syncPanels();
+    if (!selected) { card.innerHTML = '<p class="card-empty">Click a figure or a district, or pick an agent.</p>'; return; }
+    if (selected.type === "settings") {
+      var label = TG.THEMES[TG.THEME_ORDER[themeIndex]].label;
+      card.innerHTML = "<h4>Settings</h4>" +
+        '<dl><dt>Theme</dt><dd>' + esc(label) + "</dd><dt>Sound</dt><dd>" + (soundOn ? "On, one chime per question" : "Off") + "</dd></dl>" +
+        '<div class="actions"><button type="button" class="btn primary" data-act="theme">Next theme</button>' +
+        '<button type="button" class="btn" data-act="sound" aria-pressed="' + soundOn + '">' + (soundOn ? "Sound off" : "Sound on") + "</button>" +
+        '<button type="button" class="btn" data-act="close">Close</button></div>';
+      return;
+    }
+    if (selected.type === "session") {
+      card.innerHTML = "<h4>Session</h4>" +
+        '<p class="note" style="margin-top:0">A scripted replay. In the Lens this card switches between Start Replay and Go Live.</p>' +
+        '<p class="note">' + esc($("rail-status").textContent) + "</p>" +
+        '<div class="actions"><button type="button" class="btn primary" data-act="restart">Restart</button>' +
+        '<button type="button" class="btn" data-act="pause" aria-pressed="' + !!session.paused + '">' + (session.paused ? "Resume" : "Pause") + "</button>" +
+        '<button type="button" class="btn" data-act="close">Close</button></div>';
+      return;
+    }
     if (selected.type === "agent") {
       var a = agents[selected.id];
       if (!a) { selected = null; return renderCard(); }
@@ -248,7 +267,7 @@
         var who = activeFiles[f.path] ? agents[activeFiles[f.path]] : null;
         return '<li class="' + (who ? "on" : "") + '"><span class="mono">' + esc(f.name) + "</span><span>" + f.lines + " lines" + (who ? ", " + esc(who.label) : "") + "</span></li>";
       }).join("") + "</ul>";
-      h += '<p class="note">A building’s height follows its line count. Highlighted: the file a worker is on.</p>';
+      h += '<p class="note">Height follows line count. Highlighted: a worker is on it.</p>';
       h += '<div class="actions"><button type="button" class="btn" data-act="close">Close district</button></div>';
       card.innerHTML = h;
       return;
@@ -257,7 +276,7 @@
       var cm = city.commits[selected.id];
       card.innerHTML = "<h4>" + esc(cm.subject) + "</h4><dl><dt>Commit</dt><dd class=\"mono\">" + esc(cm.hash) + "</dd><dt>Branch</dt><dd>" + esc(cm.branch) + "</dd></dl>" +
         '<ul class="files">' + cm.files.map(function (f) { return '<li><span class="mono">' + esc(f) + "</span></li>"; }).join("") + "</ul>" +
-        '<p class="note">Amber pins mark the buildings this commit changed. In the Lens, one station per commit, newest 24.</p>' +
+        '<p class="note">Amber pins mark the buildings this commit changed.</p>' +
         '<div class="actions"><button type="button" class="btn" data-act="close">Clear</button></div>';
       return;
     }
@@ -274,6 +293,10 @@
       selected = null; show = null; renderAgents(); renderCard();
     } else if (act === "open-q") openQuestion();
     else if (act === "follow" && selected) city.focusAgent(selected.id);
+    else if (act === "theme") nextTheme();
+    else if (act === "sound") toggleSound();
+    else if (act === "restart") restart();
+    else if (act === "pause") togglePause();
     else showAction(act);
   });
 
@@ -400,22 +423,61 @@
       o.start(t0 + i * 0.16); o.stop(t0 + i * 0.16 + 1);
     });
   }
-  $("sound-btn").addEventListener("click", function () {
+  function toggleSound() {
     soundOn = !soundOn;
     if (soundOn && !audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; } }
-    this.setAttribute("aria-pressed", soundOn ? "true" : "false");
-    this.textContent = soundOn ? "Sound on" : "Sound off";
-    if (soundOn) { chime(); toast("Sound on: one soft chime when a worker asks a question."); }
-  });
+    if (soundOn) { chime(); toast("Sound on: one soft chime when a worker asks."); }
+    if (selected && selected.type === "settings") renderCard();
+  }
 
-  // ---- Dock ------------------------------------------------------------------------------------------
+  // ---- The menu: fans upward from the bottom of the view, like the Lens's ----------------------------------
+  var wheel = $("wheel"), wheelToggle = $("wheel-toggle");
+  function setWheel(open) {
+    wheel.classList.toggle("open", open);
+    wheelToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  wheelToggle.addEventListener("click", function () {
+    var open = !wheel.classList.contains("open");
+    setWheel(open);
+    if (open) wheel.querySelector(".wheel-item").focus();
+  });
+  wheel.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && wheel.classList.contains("open")) { e.stopPropagation(); setWheel(false); wheelToggle.focus(); }
+  });
+  document.addEventListener("pointerdown", function (e) {
+    if (wheel.classList.contains("open") && !wheel.contains(e.target)) setWheel(false);
+  });
+  function wheelPick() { setWheel(false); wheelToggle.focus(); }
+  function syncWheelDot() {
+    var any = document.querySelector('.wheel-item[aria-pressed="true"]');
+    wheelToggle.classList.toggle("has-on", !!any);
+  }
+
   var viewSpots = { web: "web", model: "model", git: "git", arch: "city" };
   Array.prototype.forEach.call(document.querySelectorAll("[data-view]"), function (b) {
-    b.addEventListener("click", function () { toggleView(b.getAttribute("data-view")); });
+    b.addEventListener("click", function () { toggleView(b.getAttribute("data-view")); wheelPick(); });
   });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-panel]"), function (b) {
+    b.addEventListener("click", function () {
+      var p = b.getAttribute("data-panel");
+      if (selected && selected.type === p) selected = null;
+      else { if (selected && selected.type === "show") { show = null; setPressed("show", false); } selected = { type: p }; }
+      renderAgents(); renderCard(); revealCard();
+      wheelPick();
+    });
+  });
+  function syncPanels() {
+    ["settings", "session"].forEach(function (p) {
+      var b = document.querySelector('[data-panel="' + p + '"]');
+      if (b) b.setAttribute("aria-pressed", selected && selected.type === p ? "true" : "false");
+    });
+    if (!(selected && selected.type === "show")) setPressed("show", false);
+    syncWheelDot();
+  }
   function setPressed(view, on) {
     var b = document.querySelector('[data-view="' + view + '"]');
     if (b) b.setAttribute("aria-pressed", on ? "true" : "false");
+    syncWheelDot();
   }
   function toggleView(view, forceOn) {
     if (view === "show") {
@@ -427,37 +489,37 @@
     city.setView(view, on);
     setPressed(view, on);
     if (on) city.flyTo(viewSpots[view]);
-    if (view === "web" && on) toast("Web output: the project page as the bridge last screenshotted it. Here, a drawn stand-in.");
-    if (view === "model" && on) toast("3D output: the model the project exported, turning on a plinth.");
-    if (view === "git" && on) toast("Git: one station per commit. Click a station to see which buildings it changed.");
-    if (view === "arch" && on) toast("Architecture: amber arcs point from a district to the one it imports.");
+    if (view === "web" && on) toast("Web output: the project’s page, here a drawn stand-in.");
+    if (view === "model" && on) toast("3D output: the exported model on a plinth.");
+    if (view === "git" && on) toast("Git: one station per commit. Click one to see what it changed.");
+    if (view === "arch" && on) toast("Architecture: arcs point from a district to the one it imports.");
     if (view === "git" && !on && selected && selected.type === "commit") { selected = null; renderCard(); }
     if (view === "arch" && selected && selected.type === "district") renderCard();
   }
 
-  $("theme-btn").addEventListener("click", nextTheme);
   function nextTheme() {
     themeIndex = (themeIndex + 1) % TG.THEME_ORDER.length;
     var id = TG.THEME_ORDER[themeIndex], label = TG.THEMES[id].label;
     city.setTheme(id);
-    $("theme-btn").textContent = "Theme: " + label;
-    $("theme-btn").setAttribute("aria-label", "Theme: " + label + ". Click for the next theme");
-    toast("Theme: " + label + ". Agents, questions and cards stay where they were.");
+    toast("Theme: " + label + ". Everything stays where it was.");
+    if (selected && selected.type === "settings") renderCard();
   }
 
-  $("pause-btn").addEventListener("click", function () {
+  function togglePause() {
     session.paused = !session.paused;
-    this.textContent = session.paused ? "Resume" : "Pause";
-    this.setAttribute("aria-pressed", session.paused ? "true" : "false");
+    $("pause-btn").textContent = session.paused ? "Resume" : "Pause";
+    $("pause-btn").setAttribute("aria-pressed", session.paused ? "true" : "false");
     updateStatus();
-  });
+    if (selected && selected.type === "session") renderCard();
+  }
+  $("pause-btn").addEventListener("click", togglePause);
   $("restart-btn").addEventListener("click", restart);
   function restart() {
     session.paused = false;
     $("pause-btn").textContent = "Pause";
     $("pause-btn").setAttribute("aria-pressed", "false");
     $("feed").innerHTML = "";
-    if (selected && selected.type !== "show") selected = null;
+    if (selected && (selected.type === "agent" || selected.type === "district" || selected.type === "commit")) selected = null;
     renderCard();
     started = true;
     session.start();
@@ -481,7 +543,7 @@
     if (!s) return;
     if (s.step === "mark") {
       card.innerHTML = "<h4>Show the agent</h4>" +
-        '<p class="note" style="margin-top:0">This picture is a frozen frame of the 3D view, as the Lens freezes one camera frame. Click the thing you mean.</p>' +
+        '<p class="note" style="margin-top:0">A frozen frame, as the Lens freezes the camera. Click the thing you mean.</p>' +
         '<div class="shot" id="shot"><canvas id="shot-canvas" width="480" height="300" aria-label="Frozen frame. Click to mark a spot."></canvas></div>' +
         '<p class="note" id="meas" aria-live="polite">' + (s.meas ? measText(s.meas) : "Nothing marked yet.") + "</p>" +
         '<label class="note" for="show-words" style="display:block;margin:8px 0 4px">Your question or instruction</label>' +
@@ -509,7 +571,7 @@
         '<p style="margin:4px 0 6px">“' + esc(s.words) + "”</p>" +
         '<p class="note" style="margin:0 0 6px">' + measText(s.meas) + "</p>" +
         '<p class="note" style="margin:0">With: picture ' + s.snap.w + "×" + s.snap.h + " + marked part " + sz + "×" + sz + ", from this web simulation.</p>" +
-        (s.sent ? '<p class="note" style="color:#1e7a55;font-weight:700">' + esc(s.sentText) + "</p>" : "") +
+        (s.sent ? '<p class="note ok">' + esc(s.sentText) + "</p>" : "") +
         (s.reply ? '<div class="reply">' + s.reply + "</div>" : "") +
         '<div class="actions">' +
         (s.sent ? '<button type="button" class="btn" data-act="show-again">Show something else</button><button type="button" class="btn" data-act="close">Close</button>'
@@ -618,7 +680,7 @@
     });
   });
   function goTo(go) {
-    if (go === "city") { city.flyTo("city"); toast("Folders are districts, files are buildings. Click a district to see its files."); }
+    if (go === "city") { city.flyTo("city"); toast("Folders are districts, files are buildings. Click a district."); }
     else if (go === "agent") {
       var id = agents["worker-web"] && city.agents["worker-web"] ? "worker-web" : agents["worker-api"] && city.agents["worker-api"] ? "worker-api" : "parent";
       if (agents[id]) selectAgent(id, true); else toast("The workers arrive in a moment.");
@@ -631,7 +693,7 @@
     else if (go === "model") toggleView("model", true);
     else if (go === "git") toggleView("git", true);
     else if (go === "theme") nextTheme();
-    else if (go === "effects") { restart(); toast("Watch for the clone and pull rain now, then the exit portals, the puff and the push bolt after you answer."); }
+    else if (go === "effects") { restart(); toast("Rain for the clone and pull now; portals, a puff and a push bolt after you answer.", 5200); }
   }
 
   // ---- Start when the preview is on screen; render only while it is ---------------------------------------
