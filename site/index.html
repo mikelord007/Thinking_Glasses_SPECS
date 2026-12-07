@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Thinking Glasses: your coding agent as a city on your desk</title>
   <meta name="description" content="Thinking Glasses is a Lens for Snap SPECS that shows a Claude Code or Codex session as a small city beside your laptop. Try a web simulation of it here.">
-  <meta name="theme-color" content="#131B3F">
+  <meta name="theme-color" content="#FFFFFF">
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -82,16 +82,16 @@
                 <span>Session</span>
               </button>
             </div>
-            <button type="button" class="wheel-toggle" id="wheel-toggle" aria-expanded="false" aria-controls="wheel-items">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
-              <span class="wheel-toggle-text">Menu</span>
+            <button type="button" class="wheel-toggle" id="wheel-toggle" aria-expanded="false" aria-controls="wheel-items" title="Menu">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 7.5h13M5.5 12h13M5.5 16.5h13"/></svg>
+              <span class="sr">Menu</span>
             </button>
           </div>
 
           <div class="fallback" id="fallback" hidden>
             <p>This browser cannot draw the 3D simulation (WebGL is off). Here is the same moment in Lens Studio’s Preview.</p>
             <div class="fallback-shots">
-              <img src="assets/shots/worker-waiting.jpg" alt="Lens Studio Preview: the city beside a laptop, a worker on a roof with an orange question bubble above it" loading="lazy">
+              <img src="assets/shots/worker-waiting.jpg" alt="Lens Studio Preview: the city beside a laptop, a worker with an orange question bubble above it, and the round menu button at the bottom" loading="lazy">
               <img src="assets/shots/question-card.jpg" alt="Lens Studio Preview: the question card with four answers and a field to reply in your own words" loading="lazy">
             </div>
           </div>
@@ -134,7 +134,7 @@
       </div>
 
       <article class="feature">
-        <figure><img src="assets/shots/city-streets.jpg" alt="A city of pastel districts with labelled towers next to a laptop, with the parent agent in the town square" loading="lazy" width="1100" height="914"></figure>
+        <figure><img src="assets/shots/city-streets.jpg" alt="A green city grid on a desk beside a laptop, with labelled workers on its streets and an orange question bubble over one of them" loading="lazy" width="1100" height="931"></figure>
         <div class="feature-text">
           <h3>Your repo, laid out as streets</h3>
           <p>Folders become districts, files become buildings. Taller means more lines.</p>
@@ -143,16 +143,16 @@
       </article>
 
       <article class="feature feature-flip">
-        <figure><img src="assets/shots/worker-waiting.jpg" alt="A worker in an amber hard hat standing on a roof, raising its hand under an orange question bubble" loading="lazy" width="1100" height="914"></figure>
+        <figure><img src="assets/shots/talk-status.jpg" alt="The Talk to API worker card above the city, showing a sent message and the bridge’s status for it" loading="lazy" width="1048" height="864"></figure>
         <div class="feature-text">
           <h3>Agents you can watch</h3>
-          <p>Workers walk to the file they are on. Pinch one for its task, model and progress.</p>
+          <p>Workers walk to the file they are on. Pinch one for its task and progress, or send it a message.</p>
           <button type="button" class="live" data-go="agent">Open a worker’s card</button>
         </div>
       </article>
 
       <article class="feature">
-        <figure><img class="top" src="assets/shots/question-card.jpg" alt="The question card floating above the city, with four answer buttons and a reply field" loading="lazy" width="1100" height="910"></figure>
+        <figure><img class="top" src="assets/shots/question-card.jpg" alt="The question card floating above the city, with four answer buttons and a reply field" loading="lazy" width="1100" height="764"></figure>
         <div class="feature-text">
           <h3>Answer with two pinches</h3>
           <p>When the agent needs a decision, a “?” rises over the skyline. Pinch it, then pinch an answer.</p>
@@ -169,35 +169,44 @@
         </div>
       </article>
 
+      <article class="feature">
+        <figure><img class="low" src="assets/shots/radial-menu.jpg" alt="The Lens menu open at the bottom of the view: seven round buttons on a half circle, Web, Show agent, Git, 3D, Architecture, Settings and Session, above a round menu button" loading="lazy" width="1100" height="1007"></figure>
+        <div class="feature-text">
+          <h3>A menu that stays with you</h3>
+          <p>One round button at the bottom of your view. Pinch it and seven tools fan out on a half circle.</p>
+          <button type="button" class="live" data-go="menu">Open the menu</button>
+        </div>
+      </article>
+
       <div class="feature-grid">
         <article class="tile">
-          <figure><img src="assets/shots/web-board.jpg" alt="A board above the laptop showing a screenshot of a booking page and its measured background colour" loading="lazy" width="986" height="850"></figure>
+          <figure><img class="pos-left" src="assets/shots/web-board.jpg" alt="A board above the laptop showing a screenshot of a booking page and its measured background colour" loading="lazy" width="986" height="544"></figure>
           <h3>Web output</h3>
           <p>The page you are building, screenshotted after each edit, on a board by the laptop.</p>
           <button type="button" class="live" data-go="web">Open Web output</button>
         </article>
         <article class="tile">
-          <figure><img src="assets/shots/pedestal.jpg" alt="A small model turning on a plinth to the right of the city, with a plate naming the file" loading="lazy" width="903" height="690"></figure>
+          <figure><img class="pos-right" src="assets/shots/pedestal.jpg" alt="A small model turning on a plinth to the right of the city, with a plate naming the file" loading="lazy" width="903" height="462"></figure>
           <h3>3D output</h3>
           <p>A .glb your project exports turns on a pedestal beside the city.</p>
           <button type="button" class="live" data-go="model">Open 3D output</button>
         </article>
         <article class="tile">
-          <figure><img src="assets/shots/git-and-architecture.jpg" alt="A railway on stilts behind the city with one station per commit, and amber arcs between districts" loading="lazy" width="1100" height="823"></figure>
+          <figure><img src="assets/shots/git-and-architecture.jpg" alt="A railway on stilts behind the city with one station per commit, and amber arcs between districts" loading="lazy" width="1100" height="568"></figure>
           <h3>Git railway and Architecture</h3>
           <p>One station per commit. Arcs show which districts import which.</p>
           <button type="button" class="live" data-go="git">Open the railway</button>
         </article>
         <article class="tile">
-          <figure><img src="assets/shots/effect-push.jpg" alt="A lightning bolt from the parent agent up to a cloud labelled origin" loading="lazy" width="903" height="760"></figure>
+          <figure><img src="assets/shots/effect-push.jpg" alt="A lightning bolt from the parent agent up to a cloud labelled origin" loading="lazy" width="903" height="532"></figure>
           <h3>Effects you catch from the corner of your eye</h3>
           <p>A push sends a bolt, a pull brings rain, a finished worker leaves through a portal.</p>
           <button type="button" class="live" data-go="effects">Replay the effects</button>
         </article>
         <article class="tile tile-wide">
           <figure class="pair">
-            <img src="assets/shots/theme-christmas.jpg" alt="The city in snow with Santa in the square and reindeer workers" loading="lazy" width="911" height="800">
-            <img src="assets/shots/theme-halloween.jpg" alt="The city at Halloween with crooked roofs, a ghost and a pumpkin" loading="lazy" width="903" height="610">
+            <img src="assets/shots/theme-christmas.jpg" alt="The city in snow with Santa in the square and reindeer workers" loading="lazy" width="911" height="560">
+            <img src="assets/shots/theme-halloween.jpg" alt="The city at Halloween with crooked roofs, a ghost and a pumpkin" loading="lazy" width="903" height="366">
           </figure>
           <div class="tile-text">
             <h3>Themes</h3>
@@ -219,27 +228,27 @@
           <title id="map-title">From the coding agent to the glasses and back</title>
           <desc id="map-desc">The coding agent reports to the bridge through hooks or the Codex app server. The bridge sends city events to the Lens. Answers, pictures and words travel back from the Lens through the bridge to the session.</desc>
           <defs>
-            <marker id="arrow-a" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#FFB52E"/></marker>
-            <marker id="arrow-b" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6CC3FF"/></marker>
+            <marker id="arrow-a" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#F5A623"/></marker>
+            <marker id="arrow-b" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3B8FD6"/></marker>
           </defs>
-          <line x1="160" y1="100" x2="428" y2="100" stroke="#FFB52E" stroke-width="5" marker-end="url(#arrow-a)"/>
-          <line x1="520" y1="100" x2="788" y2="100" stroke="#FFB52E" stroke-width="5" marker-end="url(#arrow-a)"/>
-          <line x1="800" y1="132" x2="532" y2="132" stroke="#6CC3FF" stroke-width="5" marker-end="url(#arrow-b)"/>
-          <line x1="440" y1="132" x2="172" y2="132" stroke="#6CC3FF" stroke-width="5" marker-end="url(#arrow-b)"/>
+          <line x1="160" y1="100" x2="428" y2="100" stroke="#F5A623" stroke-width="5" marker-end="url(#arrow-a)"/>
+          <line x1="520" y1="100" x2="788" y2="100" stroke="#F5A623" stroke-width="5" marker-end="url(#arrow-a)"/>
+          <line x1="800" y1="132" x2="532" y2="132" stroke="#3B8FD6" stroke-width="5" marker-end="url(#arrow-b)"/>
+          <line x1="440" y1="132" x2="172" y2="132" stroke="#3B8FD6" stroke-width="5" marker-end="url(#arrow-b)"/>
           <g>
-            <circle cx="120" cy="116" r="32" fill="#223068" stroke="#EEF2FF" stroke-width="4"/>
+            <circle cx="120" cy="116" r="32" fill="#223068" stroke="#FFFFFF" stroke-width="4"/>
             <text x="120" y="125" text-anchor="middle" class="map-glyph">&gt;_</text>
             <text x="120" y="190" text-anchor="middle" class="map-name">Coding agent</text>
             <text x="120" y="214" text-anchor="middle" class="map-sub">Claude Code or Codex</text>
           </g>
           <g>
-            <circle cx="480" cy="116" r="32" fill="#223068" stroke="#EEF2FF" stroke-width="4"/>
+            <circle cx="480" cy="116" r="32" fill="#223068" stroke="#FFFFFF" stroke-width="4"/>
             <text x="480" y="124" text-anchor="middle" class="map-glyph">ws</text>
             <text x="480" y="190" text-anchor="middle" class="map-name">Bridge</text>
             <text x="480" y="214" text-anchor="middle" class="map-sub">Node.js, same computer</text>
           </g>
           <g>
-            <circle cx="840" cy="116" r="32" fill="#D6EBFF" stroke="#EEF2FF" stroke-width="4"/>
+            <circle cx="840" cy="116" r="32" fill="#D6EBFF" stroke="#131B3F" stroke-width="3"/>
             <image href="assets/logo.svg" x="816" y="92" width="48" height="48"/>
             <text x="840" y="190" text-anchor="middle" class="map-name">Lens on SPECS</text>
             <text x="840" y="214" text-anchor="middle" class="map-sub">the city on your desk</text>

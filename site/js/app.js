@@ -431,18 +431,47 @@
   }
 
   // ---- The menu: fans upward from the bottom of the view, like the Lens's ----------------------------------
+  // One round launcher; seven round entries on a half circle around it, constant radius,
+  // even angles (Web at the left, over the top, to Session at the right), as in ThinkingGlassesRadialMenu.ts.
   var wheel = $("wheel"), wheelToggle = $("wheel-toggle");
+  var wheelItems = Array.prototype.slice.call(wheel.querySelectorAll(".wheel-item"));
+  function layoutWheel() {
+    var w = $("stage").clientWidth || 800, h = $("stage").clientHeight || 600;
+    var disc = w < 600 ? 42 : 52;
+    // Leave room for the side labels ("Web", "Session") and keep the arc well inside the view.
+    var r = Math.max(96, Math.min(170, w / 2 - disc / 2 - 34, h * 0.42));
+    var n = wheelItems.length;
+    wheelItems.forEach(function (b, i) {
+      var a = Math.PI - (i * Math.PI) / (n - 1);
+      b.style.setProperty("--x", (Math.cos(a) * r).toFixed(1) + "px");
+      b.style.setProperty("--y", (-Math.sin(a) * r).toFixed(1) + "px");
+    });
+  }
+  layoutWheel();
+  window.addEventListener("resize", layoutWheel);
+  function wheelOpen() { return wheel.classList.contains("open"); }
   function setWheel(open) {
     wheel.classList.toggle("open", open);
     wheelToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    wheelToggle.setAttribute("aria-label", open ? "Close the menu" : "Menu");
+    wheelItems.forEach(function (b) { b.tabIndex = open ? 0 : -1; });
   }
+  setWheel(false);
   wheelToggle.addEventListener("click", function () {
-    var open = !wheel.classList.contains("open");
+    var open = !wheelOpen();
     setWheel(open);
-    if (open) wheel.querySelector(".wheel-item").focus();
+    if (open) { layoutWheel(); wheelItems[0].focus({ preventScroll: true }); }
   });
   wheel.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && wheel.classList.contains("open")) { e.stopPropagation(); setWheel(false); wheelToggle.focus(); }
+    if (e.key === "Escape" && wheelOpen()) { e.stopPropagation(); setWheel(false); wheelToggle.focus(); return; }
+    var i = wheelItems.indexOf(document.activeElement);
+    if (i < 0 || !wheelOpen()) return;
+    var n = wheelItems.length, next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (i + 1) % n;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (i - 1 + n) % n;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = n - 1;
+    if (next >= 0) { e.preventDefault(); wheelItems[next].focus({ preventScroll: true }); }
   });
   document.addEventListener("pointerdown", function (e) {
     if (wheel.classList.contains("open") && !wheel.contains(e.target)) setWheel(false);
@@ -693,6 +722,7 @@
     else if (go === "model") toggleView("model", true);
     else if (go === "git") toggleView("git", true);
     else if (go === "theme") nextTheme();
+    else if (go === "menu") { setWheel(true); layoutWheel(); wheelItems[0].focus({ preventScroll: true }); }
     else if (go === "effects") { restart(); toast("Rain for the clone and pull now; portals, a puff and a push bolt after you answer.", 5200); }
   }
 

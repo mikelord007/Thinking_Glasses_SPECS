@@ -111,6 +111,10 @@
 
   // ---- Street plan (ThinkingGlassesStreetsLayout.ts) ------------------------
   var CITY_W = 35, CITY_D = 25, PAD_TOP = 0.2;
+  // Where the city sits on the desk (world x). Everything of the city hangs off cityRoot at this x,
+  // so it, its figures, labels, railway, pedestal, effects and click targets all move together.
+  // Far enough right that clear desk shows between the city and the laptop (laptop's right edge is near x = -15).
+  var CITY_X = 17;
   var VERGE_W = 0.7, RING_W = 0.9, AVENUE_W = 1.8, BOULEVARD_W = 1.4, SIDE_W = 1.0, BLOCK_RIM = 0.32;
   var COLS = 6, ROWS = 4;
   var INNER_X0 = -CITY_W / 2 + VERGE_W + RING_W, INNER_Z0 = -CITY_D / 2 + VERGE_W + RING_W;
@@ -495,7 +499,7 @@
     scene.background = new T.Color(0x1d2752);
     scene.fog = new T.Fog(0x1d2752, 160, 320);
     var cam = (this.camera = new T.PerspectiveCamera(38, 1, 1, 600));
-    this.home = { pos: new T.Vector3(-5, 30, 43), target: new T.Vector3(6, 1, 1) };
+    this.home = { pos: new T.Vector3(CITY_X - 20, 35, 51), target: new T.Vector3(CITY_X - 7, 1, 1) };
     cam.position.copy(this.home.pos);
     var controls = (this.controls = new T.OrbitControls(cam, this.canvas));
     controls.target.copy(this.home.target);
@@ -519,7 +523,7 @@
 
     this.buildRoom();
     this.cityRoot = new T.Group();
-    this.cityRoot.position.set(8, 0, 0);
+    this.cityRoot.position.set(CITY_X, 0, 0);
     scene.add(this.cityRoot);
     this.cityMat = new T.MeshLambertMaterial({ vertexColors: true });
     this.buildBubbleStem();
@@ -606,8 +610,8 @@
     // Narrow (phone) frames: start further back and look at the city itself.
     var narrow = w / h < 0.9;
     this.home = narrow
-      ? { pos: new T.Vector3(8, 62, 50), target: new T.Vector3(8, 0, 2) }
-      : { pos: new T.Vector3(-5, 30, 43), target: new T.Vector3(6, 1, 1) };
+      ? { pos: new T.Vector3(CITY_X, 80, 64), target: new T.Vector3(CITY_X, 0, 2) }
+      : { pos: new T.Vector3(CITY_X - 20, 35, 51), target: new T.Vector3(CITY_X - 7, 1, 1) };
     if (!this.placedOnce) { this.placedOnce = true; this.camera.position.copy(this.home.pos); this.controls.target.copy(this.home.target); this.controls.update(); }
   };
 
@@ -1344,11 +1348,11 @@
   City.prototype.flyTo = function (name) {
     var spots = {
       home: this.home,
-      city: { pos: new T.Vector3(8, 32, 46), target: new T.Vector3(8, 4, -4) },
+      city: { pos: new T.Vector3(CITY_X, 32, 46), target: new T.Vector3(CITY_X, 4, -4) },
       web: { pos: new T.Vector3(-6, 26, 46), target: new T.Vector3(-6, 8, -3) },
-      model: { pos: new T.Vector3(22, 26, 40), target: new T.Vector3(22, 4, -1) },
-      git: { pos: new T.Vector3(8, 30, 46), target: new T.Vector3(8, 6, -7) },
-      question: { pos: new T.Vector3(4, 32, 48), target: new T.Vector3(8, 5, -2) },
+      model: { pos: new T.Vector3(CITY_X + 14, 26, 40), target: new T.Vector3(CITY_X + 14, 4, -1) },
+      git: { pos: new T.Vector3(CITY_X, 30, 46), target: new T.Vector3(CITY_X, 6, -7) },
+      question: { pos: new T.Vector3(CITY_X - 4, 32, 48), target: new T.Vector3(CITY_X, 5, -2) },
     };
     var s = spots[name];
     if (!s) return;
